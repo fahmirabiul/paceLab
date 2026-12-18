@@ -10,10 +10,10 @@ Dokumen ini menjadi panduan utama pengembangan **paceLab**. Tahap 1–5 berfokus
   - Python 3.11+, Supabase (PostgreSQL), enkripsi kredensial Garmin (`Fernet`), dan skema *Always-On* di PC lokal. Detail: [02_TECH_STACK_AND_ENVIRONMENT.md](02_TECH_STACK_AND_ENVIRONMENT.md).
 - [x] **Tahap 3: Kurasi Knowledge Base & Engine Periodisasi 2 Race**
   - Modularisasi 1 Core + 2 Modul Kondisional serta algoritma *Backward Scheduling* 2-Race & VDOT *safety rules*. Detail: [03_KNOWLEDGE_AND_PERIODIZATION.md](03_KNOWLEDGE_AND_PERIODIZATION.md).
-- [ ] **Tahap 4: Data Pipeline & Anomaly Detection Engine**
-  - Metrik Garmin yang ditarik, lapisan *pre-computation* (EF, Cardiac Drift, Asymmetry, Sleep Debt), dan memori tren 30–90 hari.
-- [ ] **Tahap 5: User Flow & Interaksi Telegram**
-  - Onboarding multi-user (`/start`, `/connect_garmin`), siklus Morning Check, Post-Run Debrief, Weekly Wrap-up, dan tombol interaktif.
+- [x] **Tahap 4: Data Pipeline & Anomaly Detection Engine**
+  - Kebijakan Hybrid BYOP/Auto-Plan & VDOT, metrik Garmin, *Pre-Computation* Anomali, serta skema 6 tabel Supabase. Detail: [04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md](04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md).
+- [x] **Tahap 5: User Flow & Interaksi Telegram**
+  - Onboarding multi-user (`/start`), command terpisah (`/sync`, `/meso`, `/makro`, `/plan`, `/log_sc`, `/rest`, `/settings`), dan scheduler otomatis. Detail: [05_USER_FLOW_AND_TELEGRAM.md](05_USER_FLOW_AND_TELEGRAM.md).
 - [ ] **Tahap 6: Build MVP, Kalibrasi AI & Deployment**
   - Implementasi kode, uji coba prompt dengan data riwayat asli, automasi cron, dan deploy.
 
