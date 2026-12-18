@@ -4,12 +4,12 @@ Dokumen ini menjadi panduan utama pengembangan **paceLab**. Tahap 1–5 berfokus
 
 ## Status Tahapan
 
-- [ ] **Tahap 1: Identitas, Persona & Gaya Komunikasi**
-  - Branding `paceLab`, karakter pelatih, serta aturan output adaptif (Easy Run vs Quality/Long Run vs Red Flag vs Weekly Review).
-- [ ] **Tahap 2: Lingkungan Pengembangan & Tech Stack**
-  - Pemilihan bahasa pemrograman, database multi-user, skema enkripsi kredensial Garmin, dan skema running/hosting.
-- [ ] **Tahap 3: Kurasi Knowledge Base & Engine Periodisasi 2 Race**
-  - Modularisasi ilmu Jack Daniels, Jay Dicharry, dan Jeff Nippard + logika *connected timeline* untuk 2 target race.
+- [x] **Tahap 1: Identitas, Persona & Gaya Komunikasi**
+  - Branding `paceLab`, karakter pelatih, serta aturan output adaptif (Signal-First + 2-Mode Skeleton). Detail: [01_PERSONA_AND_COMMUNICATION.md](01_PERSONA_AND_COMMUNICATION.md).
+- [x] **Tahap 2: Lingkungan Pengembangan & Tech Stack**
+  - Python 3.11+, Supabase (PostgreSQL), enkripsi kredensial Garmin (`Fernet`), dan skema *Always-On* di PC lokal. Detail: [02_TECH_STACK_AND_ENVIRONMENT.md](02_TECH_STACK_AND_ENVIRONMENT.md).
+- [x] **Tahap 3: Kurasi Knowledge Base & Engine Periodisasi 2 Race**
+  - Modularisasi 1 Core + 2 Modul Kondisional serta algoritma *Backward Scheduling* 2-Race & VDOT *safety rules*. Detail: [03_KNOWLEDGE_AND_PERIODIZATION.md](03_KNOWLEDGE_AND_PERIODIZATION.md).
 - [ ] **Tahap 4: Data Pipeline & Anomaly Detection Engine**
   - Metrik Garmin yang ditarik, lapisan *pre-computation* (EF, Cardiac Drift, Asymmetry, Sleep Debt), dan memori tren 30–90 hari.
 - [ ] **Tahap 5: User Flow & Interaksi Telegram**
