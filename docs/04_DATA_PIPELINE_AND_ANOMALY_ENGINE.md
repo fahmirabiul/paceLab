@@ -27,7 +27,7 @@ Dokumen ini menetapkan alur penarikan data Garmin, perhitungan anomali di Python
    - *Running Dynamics:* *Cadence*, *GCT*, *GCT Balance* (kiri/kanan), *Vertical Oscillation (VO)* *(bersifat opsional/graceful fallback jika jam user tidak mendukung)*.
    - *Splits / Laps:* Data per-km atau per-lap untuk membandingkan paruh 1 vs paruh 2, serta memfilter lap jalan kaki *recovery* (`< 135 spm`).
 2. **Aktivitas Strength / S&C:**
-   - Menarik aktivitas *Strength Training* dari Garmin untuk mendeteksi jadwal latihan beban dan mengawal aturan jeda minimal 48 jam sebelum *Quality/Long Run*.
+   - Menarik aktivitas *Strength Training* dari Garmin untuk mendeteksi jadwal latihan beban dan mengawal aturan jeda minimal 48 jam sebelum *Quality/Long Run* khusus untuk **S&C Lower Body beban berat** (*Upper Body/Core/Ringan* tidak memblokir sesi lari).
 3. **Wellness Harian:**
    - Durasi tidur aktual (jam & menit), *Sleep Score* (pelengkap), *Resting Heart Rate (RHR)*, serta *HRV Status* / *Body Battery* (jika tersedia).
 

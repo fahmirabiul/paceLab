@@ -18,7 +18,7 @@ Untuk mencegah prompt membengkak dan menjaga ketajaman analisis, sumber buku utu
   2. **Modul Biomekanika & Cedera (`02_dicharry_biomechanics.md` — Kondisional):**
      - Kapan disuntikkan: Hanya saat Python mendeteksi anomali biomekanika (*GCT Balance* miring >1.5%, *Cadence* anjlok, atau *downhill eccentric load* tinggi) atau saat sesi khusus Prehab.
   3. **Modul S&C & Rekomposisi (`03_nippard_sc_recomp.md` — Kondisional):**
-     - Kapan disuntikkan: Hanya pada perintah evaluasi mingguan (*Meso*), pengecekan kuota S&C beban berat (jeda ≥ 48 jam sebelum Quality/Long Run), dan strategi nutrisi/rekomposisi.
+     - Kapan disuntikkan: Hanya pada perintah evaluasi mingguan (*Meso*), pengecekan kuota S&C **Lower Body beban berat** (jeda $\ge 48$ jam sebelum Quality/Long Run; sesi *Upper Body/Core/Ringan* tidak memicu blokir), dan strategi nutrisi/rekomposisi.
 
 - **Mekanisme *On-Demand Lookup* & *Knowledge Cache* (Penanganan Kasus Baru):**
   1. Jika muncul kasus khusus di luar `knowledge/modules/` (misal: penyesuaian suhu panas, strategi *taper* spesifik, atau cedera tertentu), Python melakukan *Section Lookup* berbasis heading/kata kunci ke `knowledge/sources/` dan hanya mengambil sub-bab yang relevan.

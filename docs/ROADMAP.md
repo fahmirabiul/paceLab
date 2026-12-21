@@ -10,10 +10,10 @@ Dokumen ini menjadi panduan utama pengembangan **paceLab**. Tahap 1–5 berfokus
   - Python 3.11+, Supabase (PostgreSQL), enkripsi kredensial Garmin (`Fernet`), dan skema *Always-On* di PC lokal. Detail: [02_TECH_STACK_AND_ENVIRONMENT.md](02_TECH_STACK_AND_ENVIRONMENT.md).
 - [x] **Tahap 3: Kurasi Knowledge Base & Engine Periodisasi 2 Race**
   - Modularisasi 1 Core + 2 Modul Kondisional serta algoritma *Backward Scheduling* 2-Race & VDOT *safety rules*. Detail: [03_KNOWLEDGE_AND_PERIODIZATION.md](03_KNOWLEDGE_AND_PERIODIZATION.md).
-- [ ] **Tahap 4: Data Pipeline & Anomaly Detection Engine *(Draft — Perlu Diskusi Ulang)***
-  - Kebijakan Hybrid BYOP/Auto-Plan & VDOT sudah disepakati; detail metrik Garmin, *Pre-Computation* Anomali, dan skema Supabase masih berupa draft awal untuk direview ulang. Draft: [04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md](04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md).
-- [ ] **Tahap 5: User Flow & Interaksi Telegram *(Draft — Menunggu Finalisasi Tahap 4)***
-  - Preferensi navigasi, scheduler, dan `/log_sc` & `/rest` sudah dicatat sebagai draft awal untuk diselaraskan setelah Tahap 4 final. Draft: [05_USER_FLOW_AND_TELEGRAM.md](05_USER_FLOW_AND_TELEGRAM.md).
+- [x] **Tahap 4: Data Pipeline & Anomaly Detection Engine**
+  - Kebijakan Hybrid BYOP/Auto-Plan & VDOT, metrik Garmin, *Pre-Computation* Anomali, aturan S&C *Lower Body* 48 jam, dan skema Supabase. Detail: [04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md](04_DATA_PIPELINE_AND_ANOMALY_ENGINE.md).
+- [x] **Tahap 5: User Flow & Interaksi Telegram**
+  - Navigasi command + inline buttons (`[Batal]` pada wizard, evaluasi harian polos), `/connect_garmin` (2FA kondisional + `[Re-connect Garmin]`), `/log_sc`, kelola Target Race di `/plan`, konfirmasi VDOT, serta scheduler (Morning Check `05:00` retry s.d `09:00` WIB & Weekly Review Minggu `20:00` WIB). Detail: [05_USER_FLOW_AND_TELEGRAM.md](05_USER_FLOW_AND_TELEGRAM.md).
 - [ ] **Tahap 6: Build MVP, Kalibrasi AI & Deployment**
   - Implementasi kode, uji coba prompt dengan data riwayat asli, automasi cron, dan deploy.
 
