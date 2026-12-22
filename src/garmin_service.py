@@ -6,6 +6,7 @@ from garminconnect import (
     GarminConnectConnectionError,
     GarminConnectTooManyRequestsError,
 )
+from src.periodization import normalize_garmin_hr_zones
 
 LOWER_BODY_KEYWORDS = (
     "SQUAT",
@@ -134,6 +135,47 @@ class GarminService:
             if ("strength" in type_key or "training" in type_key) and start_local >= cutoff:
                 strength.append(a)
         return strength
+
+    def get_runs_by_date(self, target_date: date) -> list[dict[str, Any]]:
+        """Fetch all running activities on target_date sorted chronologically oldest-first."""
+        iso = target_date.isoformat()
+        activities = self.client.get_activities_by_date(iso, iso) or []
+        runs = [
+            a
+            for a in activities
+            if "running" in (a.get("activityType", {}).get("typeKey", "")).lower()
+        ]
+        runs.sort(key=lambda a: str(a.get("startTimeLocal") or ""))
+        return runs
+
+    def get_strength_for_window(self, end_date: date, days: int = 5) -> list[dict[str, Any]]:
+        """Fetch strength activities in [end_date - days, end_date] for historical spacing checks."""
+        start_iso = (end_date - timedelta(days=days)).isoformat()
+        end_iso = end_date.isoformat()
+        activities = self.client.get_activities_by_date(start_iso, end_iso) or []
+        return [
+            a
+            for a in activities
+            if any(
+                k in (a.get("activityType", {}).get("typeKey", "")).lower()
+                for k in ("strength", "training")
+            )
+        ]
+
+    def get_user_hr_zones(self, hr_max_fallback: Optional[int] = None) -> Optional[dict[str, Any]]:
+        """Fetch configured Z1-Z5 HR zones from Garmin profile if available."""
+        for method_name in ("get_heart_rate_zones", "get_heart_rate_zones_v2"):
+            method = getattr(self.client, method_name, None)
+            if not callable(method):
+                continue
+            try:
+                raw = method()
+                normalized = normalize_garmin_hr_zones(raw, hr_max_fallback=hr_max_fallback)
+                if normalized:
+                    return normalized
+            except Exception:
+                continue
+        return None
 
     def get_strength_focus(self, activity_id: str | int) -> tuple[str, list[str]]:
         """Inspect exercise sets inside a strength activity to guess upper vs lower_full."""

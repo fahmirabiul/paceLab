@@ -31,8 +31,15 @@ class Database:
 
     def upsert_user(self, payload: dict[str, Any]) -> dict[str, Any]:
         payload["updated_at"] = datetime.now(timezone.utc).isoformat()
-        res = self.client.table("users").upsert(payload, on_conflict="chat_id").execute()
-        return res.data[0]
+        try:
+            res = self.client.table("users").upsert(payload, on_conflict="chat_id").execute()
+            return res.data[0]
+        except Exception as exc:
+            if "hr_zones" in payload and "hr_zones" in str(exc):
+                fallback_payload = {k: v for k, v in payload.items() if k != "hr_zones"}
+                res = self.client.table("users").upsert(fallback_payload, on_conflict="chat_id").execute()
+                return res.data[0]
+            raise
 
     # --- Race Goals ---
     def get_race_goals(self, user_id: int) -> list[dict[str, Any]]:
@@ -167,6 +174,27 @@ class Database:
         )
         return bool(res.data)
 
+    def get_activity_by_garmin_id(
+        self, user_id: int, garmin_activity_id: str
+    ) -> Optional[dict[str, Any]]:
+        res = (
+            self.client.table("activity_logs")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("garmin_activity_id", str(garmin_activity_id))
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def upsert_activity_log(self, payload: dict[str, Any]) -> dict[str, Any]:
+        res = (
+            self.client.table("activity_logs")
+            .upsert(payload, on_conflict="garmin_activity_id")
+            .execute()
+        )
+        return res.data[0]
+
     def log_activity(self, payload: dict[str, Any]) -> dict[str, Any]:
         res = self.client.table("activity_logs").insert(payload).execute()
         return res.data[0]
@@ -203,43 +231,81 @@ class Database:
         )
         return res.data[0] if res.data else None
 
-    def get_baseline_metrics(self, user_id: int, days: int = 28) -> dict[str, Any]:
-        cutoff = (date.today() - timedelta(days=days)).isoformat()
+    def get_baseline_metrics(
+        self,
+        user_id: int,
+        days: int = 28,
+        reference_date: Optional[date] = None,
+        reference_dt: Optional[datetime] = None,
+        exclude_garmin_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        ref_date = reference_date or date.today()
+        ref_dt = reference_dt or datetime.now(timezone.utc)
+        if ref_dt.tzinfo is None:
+            ref_dt = ref_dt.replace(tzinfo=timezone(timedelta(hours=7)))
+        ref_iso = ref_date.isoformat()
+        cutoff = (ref_date - timedelta(days=days)).isoformat()
+
         acts = (
             self.client.table("activity_logs")
-            .select("activity_type,sc_focus,session_label,duration_seconds,efficiency_factor,activity_started_at,activity_date")
+            .select("garmin_activity_id,activity_type,sc_focus,session_label,duration_seconds,efficiency_factor,activity_started_at,activity_date")
             .eq("user_id", user_id)
             .gte("activity_date", cutoff)
+            .lte("activity_date", ref_iso)
             .execute()
         ).data or []
         well = (
             self.client.table("wellness_logs")
-            .select("rhr,sleep_minutes")
+            .select("log_date,rhr,sleep_minutes")
             .eq("user_id", user_id)
             .gte("log_date", cutoff)
+            .lte("log_date", ref_iso)
             .execute()
         ).data or []
 
-        efs = [float(a["efficiency_factor"]) for a in acts if a.get("efficiency_factor")]
-        rhrs = [int(w["rhr"]) for w in well if w.get("rhr")]
-        sleeps = [int(w["sleep_minutes"]) for w in well if w.get("sleep_minutes")]
+        def _is_prior_activity(act: dict[str, Any]) -> bool:
+            if exclude_garmin_id and str(act.get("garmin_activity_id") or "") == str(exclude_garmin_id):
+                return False
+            dt_str = act.get("activity_started_at")
+            if dt_str:
+                dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone(timedelta(hours=7)))
+                return dt <= ref_dt
+            return str(act.get("activity_date") or "") <= ref_iso
+
+        prior_acts = [a for a in acts if _is_prior_activity(a)]
+        efs = [
+            float(a["efficiency_factor"])
+            for a in prior_acts
+            if a.get("efficiency_factor") and str(a.get("activity_date") or "") <= ref_iso
+        ]
+        prior_well = [w for w in well if str(w.get("log_date") or "") < ref_iso] or well
+        rhrs = [int(w["rhr"]) for w in prior_well if w.get("rhr")]
+        sleeps = [int(w["sleep_minutes"]) for w in prior_well if w.get("sleep_minutes")]
 
         def _hours_since(act: dict[str, Any]) -> Optional[float]:
             dt_str = act.get("activity_started_at")
             if dt_str:
                 dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
-                return round((datetime.now(timezone.utc) - dt).total_seconds() / 3600.0, 1)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone(timedelta(hours=7)))
+                diff = (ref_dt - dt).total_seconds() / 3600.0
+                return round(diff, 1) if diff >= 0 else None
             date_str = act.get("activity_date")
             if date_str:
                 dt = datetime.fromisoformat(f"{date_str}T12:00:00+07:00")
-                return round((datetime.now(timezone.utc) - dt).total_seconds() / 3600.0, 1)
+                diff = (ref_dt - dt).total_seconds() / 3600.0
+                return round(diff, 1) if diff >= 0 else None
             return None
 
         # Only lower/full-body S&C triggers the 48h running spacing check
         lower_sc_acts = [
             a
-            for a in acts
-            if a.get("activity_type") == "strength" and a.get("sc_focus") == "lower_full"
+            for a in prior_acts
+            if a.get("activity_type") == "strength"
+            and a.get("sc_focus") == "lower_full"
+            and _hours_since(a) is not None
         ]
         last_lower_sc_hours = None
         if lower_sc_acts:
@@ -251,9 +317,10 @@ class Database:
 
         long_runs = [
             a
-            for a in acts
+            for a in prior_acts
             if a.get("activity_type") == "run"
             and ("long" in (a.get("session_label") or "").lower() or (a.get("duration_seconds") or 0) >= 4500)
+            and _hours_since(a) is not None
         ]
         last_lr_hours = None
         last_lr_dur_min = None

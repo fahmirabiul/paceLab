@@ -26,6 +26,155 @@ def estimate_vdot_from_run(distance_km: float, duration_seconds: int) -> Optiona
     return None
 
 
+def _velocity_for_vo2(target_vo2: float) -> float:
+    """Invert Daniels-Gilbert oxygen cost equation -> running velocity (m/min)."""
+    a = 0.000104
+    b = 0.182258
+    c = -(4.60 + target_vo2)
+    discriminant = max(0.0, b * b - 4 * a * c)
+    return (-b + math.sqrt(discriminant)) / (2 * a)
+
+
+def _pace_sec_for_pct_vo2max(vdot: float, pct_vo2max: float) -> int:
+    velocity_m_min = _velocity_for_vo2(vdot * pct_vo2max)
+    return int(round((1000.0 / velocity_m_min) * 60.0))
+
+
+def _format_sec_per_km(sec_per_km: int) -> str:
+    m, s = divmod(max(1, int(round(sec_per_km))), 60)
+    return f"{m}:{s:02d}/km"
+
+
+def get_vdot_training_paces(vdot: float) -> dict[str, str]:
+    """Return Jack Daniels E, M, T, I, R training paces strictly per kilometer."""
+    if not (20.0 <= vdot <= 85.0):
+        raise ValueError("VDOT harus berada di antara 20 sampai 85.")
+
+    e_slow = _format_sec_per_km(_pace_sec_for_pct_vo2max(vdot, 0.59))
+    e_fast = _format_sec_per_km(_pace_sec_for_pct_vo2max(vdot, 0.74))
+    m_pace = _format_sec_per_km(_pace_sec_for_pct_vo2max(vdot, 0.80))
+    t_pace = _format_sec_per_km(_pace_sec_for_pct_vo2max(vdot, 0.88))
+    i_sec = _pace_sec_for_pct_vo2max(vdot, 0.98)
+    i_pace = _format_sec_per_km(i_sec)
+    # R-pace is ~6s/400m (~15s/km) faster than I-pace
+    r_pace = _format_sec_per_km(max(120, i_sec - 15))
+
+    return {
+        "E": f"{e_fast} - {e_slow}",
+        "M": m_pace,
+        "T": t_pace,
+        "I": i_pace,
+        "R": r_pace,
+    }
+
+
+def calculate_hr_zones_from_max(hr_max: int) -> dict[str, Any]:
+    """Compute 5 HR zones from HR Max using Jack Daniels / standard percentages."""
+    return {
+        "source": "hr_max_fallback",
+        "hr_max": hr_max,
+        "Z1": {"label": "Recovery", "min_bpm": int(round(hr_max * 0.50)), "max_bpm": int(round(hr_max * 0.64))},
+        "Z2": {"label": "Easy / Aerobic", "min_bpm": int(round(hr_max * 0.65)), "max_bpm": int(round(hr_max * 0.79))},
+        "Z3": {"label": "Marathon Pace", "min_bpm": int(round(hr_max * 0.80)), "max_bpm": int(round(hr_max * 0.87))},
+        "Z4": {"label": "Threshold", "min_bpm": int(round(hr_max * 0.88)), "max_bpm": int(round(hr_max * 0.92))},
+        "Z5": {"label": "VO2max / Interval", "min_bpm": int(round(hr_max * 0.93)), "max_bpm": hr_max},
+    }
+
+
+def normalize_garmin_hr_zones(
+    raw_zones: Any, hr_max_fallback: Optional[int] = None
+) -> Optional[dict[str, Any]]:
+    """Normalize Garmin get_heart_rate_zones payload into Z1-Z5 dict."""
+    if not raw_zones:
+        return None
+
+    selected = raw_zones
+    if isinstance(raw_zones, list):
+        running_item = next(
+            (x for x in raw_zones if isinstance(x, dict) and str(x.get("sport", "")).upper() == "RUNNING"),
+            None,
+        )
+        selected = running_item or next(
+            (x for x in raw_zones if isinstance(x, dict) and ("zone1Floor" in x or "zones" in x)),
+            None,
+        )
+        if not selected:
+            return None
+
+    if not isinstance(selected, dict):
+        return None
+
+    labels = ["Recovery", "Easy / Aerobic", "Marathon Pace", "Threshold", "VO2max / Interval"]
+    if "zone1Floor" in selected:
+        max_hr = int(selected.get("maxHeartRateUsed") or hr_max_fallback or 190)
+        floors = [
+            int(selected.get("zone1Floor") or round(max_hr * 0.50)),
+            int(selected.get("zone2Floor") or round(max_hr * 0.65)),
+            int(selected.get("zone3Floor") or round(max_hr * 0.80)),
+            int(selected.get("zone4Floor") or round(max_hr * 0.88)),
+            int(selected.get("zone5Floor") or round(max_hr * 0.93)),
+        ]
+        result: dict[str, Any] = {"source": "garmin_profile", "hr_max": max_hr}
+        for idx, floor in enumerate(floors, start=1):
+            ceil_bpm = (floors[idx] - 1) if idx < 5 else max_hr
+            result[f"Z{idx}"] = {
+                "label": labels[idx - 1],
+                "min_bpm": floor,
+                "max_bpm": max(floor, ceil_bpm),
+            }
+        return result
+
+    zone_list = selected.get("zones")
+    if isinstance(zone_list, list) and len(zone_list) >= 5:
+        result = {"source": "garmin_profile"}
+        for idx, z in enumerate(zone_list[:5], start=1):
+            low = int(z.get("zoneLowBoundary") or z.get("min") or 0)
+            high = int(z.get("zoneHighBoundary") or z.get("max") or 0)
+            if low > 0 and high >= low:
+                result[f"Z{idx}"] = {"label": labels[idx - 1], "min_bpm": low, "max_bpm": high}
+        if "Z2" in result:
+            return result
+
+    return None
+
+
+def format_vdot_profile_text(user: dict[str, Any]) -> str:
+    """Format user's VDOT per-km training paces (E, M, T, I, R) and HR zones."""
+    vdot_raw = user.get("vdot")
+    if not vdot_raw:
+        return "VDOT Anda belum diatur. Pilih **Update VDOT** di menu /settings terlebih dahulu."
+
+    vdot = float(vdot_raw)
+    paces = get_vdot_training_paces(vdot)
+    hr_zones = user.get("hr_zones")
+    if not isinstance(hr_zones, dict) or "Z2" not in hr_zones:
+        hr_max = int(user.get("hr_max") or (220 - int(user.get("age") or 30)))
+        hr_zones = calculate_hr_zones_from_max(hr_max)
+        if user.get("hr_zone2_min") and user.get("hr_zone2_max"):
+            hr_zones["Z2"]["min_bpm"] = int(user["hr_zone2_min"])
+            hr_zones["Z2"]["max_bpm"] = int(user["hr_zone2_max"])
+
+    src_label = "Profil Garmin" if hr_zones.get("source") == "garmin_profile" else "Estimasi HR Max"
+    lines = [
+        f"🎯 **Profil VDOT & Target Pace (VDOT {vdot:g})**",
+        "",
+        "**Target Pace Latihan (per km):**",
+        f"• **Easy (E):** `{paces['E']}`",
+        f"• **Marathon (M):** `{paces['M']}`",
+        f"• **Threshold (T):** `{paces['T']}`",
+        f"• **Interval (I):** `{paces['I']}`",
+        f"• **Repetition (R):** `{paces['R']}`",
+        "",
+        f"**Zona Heart Rate ({src_label}):**",
+        f"• **Z1 Recovery:** `{hr_zones['Z1']['min_bpm']}–{hr_zones['Z1']['max_bpm']} bpm`",
+        f"• **Z2 Easy:** `{hr_zones['Z2']['min_bpm']}–{hr_zones['Z2']['max_bpm']} bpm`",
+        f"• **Z3 Marathon:** `{hr_zones['Z3']['min_bpm']}–{hr_zones['Z3']['max_bpm']} bpm`",
+        f"• **Z4 Threshold:** `{hr_zones['Z4']['min_bpm']}–{hr_zones['Z4']['max_bpm']} bpm`",
+        f"• **Z5 Interval:** `{hr_zones['Z5']['min_bpm']}–{hr_zones['Z5']['max_bpm']} bpm`",
+    ]
+    return "\n".join(lines)
+
+
 def parse_distance_km(raw_dist: str) -> float:
     """Parse flexible distance like '10', '10km', '21,1', or '21.1 km'."""
     cleaned = re.sub(r"\s*km?$", "", raw_dist.strip().lower()).replace(",", ".")

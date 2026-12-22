@@ -28,12 +28,13 @@ Dokumen ini merangkum seluruh alur interaksi dan perintah (*slash commands*) yan
 
 ## 2. Penggunaan Harian & Evaluasi Latihan
 
-### `/sync` — Tarik & Evaluasi Lari Terbaru
-**Kapan dipakai:** Tepat setelah selesai lari dan jam Garmin sudah sinkron ke aplikasi Garmin Connect (atau kapan saja ingin cek ulang lari terakhir).
+### `/sync [tanggal]` — Tarik & Evaluasi Lari (Terbaru / Tanggal Tertentu)
+**Kapan dipakai:** Tepat setelah selesai lari dan jam Garmin sudah sinkron ke aplikasi Garmin Connect, atau kapan saja ingin mengevaluasi lari di tanggal tertentu (misal `/sync 2026-12-20`, `/sync 20-12-2026`, atau `/sync kemarin`).
 - **Yang dilakukan bot:**
-  - Menarik lari terbaru + riwayat S&C 5 hari terakhir + data tidur & RHR hari itu.
-  - Mendeteksi jenis sesi (`Easy Run`, `Quality Session`, atau `Long Run`).
-  - Menghitung *GAP*, *Efficiency Factor*, *Cardiac Drift*, asimetri *GCT Balance*, utang tidur, serta jarak waktu dari sesi S&C terakhir.
+  - Jika tanpa tanggal (`/sync`): menarik lari terbaru + riwayat S&C 5 hari terakhir + data tidur & RHR hari itu.
+  - Jika menyertakan tanggal (`/sync [tanggal]`): mengambil **seluruh sesi lari** pada tanggal tersebut dan mengevaluasinya **satu per satu secara berurutan** dengan *baseline* historis yang dihitung mundur relatif terhadap tanggal lari itu.
+  - Jika sesi pada tanggal tersebut sudah pernah dievaluasi, bot langsung menampilkan hasil dari cache database disertai tombol **`🔄 Evaluasi Ulang`** (hemat kuota & instan).
+  - Mendeteksi jenis sesi (`Easy Run`, `Quality Session`, atau `Long Run`), menghitung *GAP*, *Efficiency Factor*, *Cardiac Drift*, asimetri *GCT Balance*, utang tidur, serta jarak waktu dari sesi S&C terakhir.
   - Mengirim evaluasi format **Signal-First (`🟢`/`🟡`/`🔴`) + 2-Mode Skeleton** (polos tanpa pertanyaan penutup).
 - **Otomatis:** Tanpa mengetik `/sync`, scheduler mengecek aktivitas baru setiap **1 jam** dan langsung mengirim evaluasi jika ada lari baru.
 
@@ -72,7 +73,9 @@ Dokumen ini merangkum seluruh alur interaksi dan perintah (*slash commands*) yan
 ## 4. Pengaturan & Utilitas
 
 ### `/settings` — Pengaturan Akun
+- **`🎯 Profil VDOT & Pace`**: Menampilkan nilai VDOT aktif, mapping target pace **per km (`min/km`)** untuk seluruh zona latihan Jack Daniels (**E**, **M**, **T**, **I**, **R**), serta zona Heart Rate aktif (prioritas diambil dari profil Garmin, dengan *fallback* kalkulasi *HR Max*).
 - Toggle **🌅 Morning Check (`ON`/`OFF`)**: Jika `ON`, bot otomatis mengecek durasi tidur & RHR setiap pagi (pukul `05:00`–`09:00` WIB hingga data tidur Garmin masuk).
+- **`🎯 Update VDOT`** & **`📥 Tarik Riwayat 90 Hari`**.
 - **`🔄 Re-connect Garmin`**: Memperbarui sesi/login Garmin jika token kedaluwarsa.
 
 ### `/cancel`
@@ -84,7 +87,7 @@ Membatalkan proses input/wizard yang sedang berlangsung kapan saja.
 Salin daftar ini ke `@BotFather` -> `/setcommands` agar tombol **Menu** di pojok kiri bawah Telegram terisi rapi:
 
 ```text
-sync - Tarik dan evaluasi hasil lari terbaru
+sync - Tarik & evaluasi lari terbaru atau /sync tanggal
 meso - Evaluasi progres mingguan dan kuota sesi
 makro - Evaluasi lintasan target race dan tren VDOT
 plan - Lihat blok aktif, import plan, atau ubah tanggal race

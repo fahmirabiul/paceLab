@@ -7,7 +7,7 @@ Dokumen ini menetapkan alur interaksi pengguna di Telegram, daftar perintah (*co
 ## 1. Gaya Navigasi
 - **Slash Commands + Inline Buttons:** Chat tetap bersih tanpa *persistent reply keyboard* di bawah layar. Perintah utama didaftarkan ke menu Telegram (`/`).
 - **Aturan Tombol Inline:**
-  - Pesan **evaluasi harian** (`/sync` / *Auto Post-Run*) tampil **polos tanpa tombol** agar tetap ringkas sesuai Tahap 1.
+  - Pesan **evaluasi sesi baru** (`/sync` / *Auto Post-Run*) tampil **polos tanpa tombol** agar tetap ringkas sesuai Tahap 1. Khusus saat memanggil ulang sesi yang **sudah pernah dievaluasi** (dari cache `activity_logs`), pesan dilengkapi tombol `[Evaluasi Ulang]`.
   - Alur **wizard multi-langkah** (`/start`, `/plan`) dilengkapi tombol `[Batal]` agar user tidak terjebak di tengah *state*.
   - Notifikasi konfirmasi (seperti update VDOT atau token Garmin expired) dilengkapi tombol aksi cepat (*Inline Keyboard*).
 
@@ -15,7 +15,7 @@ Dokumen ini menetapkan alur interaksi pengguna di Telegram, daftar perintah (*co
 
 ## 2. Alur Onboarding User Baru (`/start`)
 Berjalan berurutan (*conversational state machine*) untuk setiap `chat_id` baru:
-1. **Profil Dasar:** Nama panggilan, usia, dan *HR Max* / *Zone 2* (atau estimasi otomatis).
+1. **Profil Dasar:** Nama panggilan, usia, dan *HR Max* (estimasi otomatis jika belum tahu; zona HR diprioritaskan mengambil dari profil Garmin setelah koneksi, dengan *fallback* kalkulasi dari *HR Max*).
 2. **Koneksi Garmin (`/connect_garmin`):**
    - Input email & password Garmin -> **pesan password langsung dihapus bot** -> token `garth` & kredensial dienkripsi -> verifikasi tarik 1 data *wellness*.
    - **2FA/MFA Kondisional:** Akun tanpa 2FA cukup **1x input** (email + password). Jika server Garmin meminta OTP (akun dengan 2FA/MFA), bot memunculkan langkah input kode OTP 1x saat login.
@@ -34,12 +34,12 @@ Berjalan berurutan (*conversational state machine*) untuk setiap `chat_id` baru:
 ## 3. Daftar Command Utama
 | Command | Fungsi | Keterangan |
 | :--- | :--- | :--- |
-| `/sync [YYYY-MM-DD]` | Tarik & Evaluasi Lari | Mengambil aktivitas terbaru (atau tanggal tertentu) dan mengirim evaluasi format *Signal-First + 2-Mode Skeleton* (polos tanpa tombol). |
+| `/sync [tanggal]` | Tarik & Evaluasi Lari | Mengambil aktivitas terbaru, atau tanggal tertentu (mendukung `YYYY-MM-DD`, `DD-MM-YYYY`, dan `kemarin`; tercantum di menu `/` & panduan bot). Jika terdapat $>1$ sesi lari pada tanggal tersebut, seluruh sesi dievaluasi **satu per satu secara berurutan**. Sesi yang sudah ada di `activity_logs` langsung diambil dari cache database disertai tombol `[Evaluasi Ulang]`. |
 | `/meso` | Evaluasi Mingguan & Blok | Menampilkan akumulasi KM pekan berjalan, sisa sesi, status S&C & jeda 48 jam (khusus *Lower Body* berat), serta progres fase blok aktif. *(Memuat Modul Jeff Nippard)*. |
 | `/makro` | Lintasan 2 Race & Tren | Menampilkan hitung mundur menuju Race 1 & Race 2, tren *Efficiency Factor* & VDOT 30–90 hari, serta kesiapan target pace. |
 | `/plan` | Kelola Training Block & Race | Melihat jadwal blok aktif, impor/perbarui blok (BYOP) / hitung ulang (Auto), serta **kelola Target Race** (dengan 3 opsi pasca-ubah race: `[Auto-Update Block]`, `[Upload Plan Baru (BYOP)]`, atau `[Biarkan Block Saat Ini]`). |
 | `/log_sc` | Catat S&C Manual | Mencatat sesi *Strength Training* manual dengan tombol pilih jenis (`Lower Body Berat` -> memicu jeda 48 jam vs `Upper Body / Core / Ringan` -> tidak memblokir lari) dan waktu (`Hari Ini` / `Kemarin`). |
-| `/settings` | Pengaturan Akun | Toggle *Morning Check* (on/off), update VDOT manual, atur zona HR, atau ganti/re-connect akun Garmin. |
+| `/settings` | Pengaturan Akun | Menyediakan tombol **`[Profil VDOT & Pace]`** (menampilkan VDOT aktif, mapping pace **per km `min/km`** untuk zona `E`, `M`, `T`, `I`, `R` tanpa split 200m/400m, serta zona HR aktif), toggle *Morning Check* (on/off), update VDOT manual, atur zona HR, atau ganti/re-connect akun Garmin. |
 
 > **Catatan Mekanisme Otomatis (Tanpa Command Khusus):**
 > - **Deteksi Absen & Safety Rule VDOT:** Absen lari $> 10\text{--}14$ hari dideteksi otomatis dari riwayat `activity_logs` (tidak memerlukan command `/rest`).

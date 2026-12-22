@@ -2,6 +2,7 @@ import asyncio
 from datetime import date, datetime, timedelta, timezone
 import html
 import logging
+import re
 from typing import Any, Optional
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -19,6 +20,7 @@ from src.formatting import split_telegram_message, to_telegram_html
 from src.garmin_service import GarminAuthError, GarminMFARequired, GarminService
 from src.periodization import (
     estimate_vdot_from_run,
+    format_vdot_profile_text,
     generate_auto_blocks,
     parse_distance_km,
     parse_flexible_race_date,
@@ -81,7 +83,7 @@ HELP_GUIDE_TEXT = """📖 <b>DAFTAR ISI &amp; PANDUAN PACELAB</b>
 • /connect_garmin — Hubungkan akun Garmin (aman &amp; terenkripsi)
 
 <b>2. Evaluasi &amp; Catatan Harian</b>
-• /sync — Tarik &amp; evaluasi lari terbaru dari Garmin (otomatis jalan tiap 1 jam)
+• /sync — Tarik &amp; evaluasi lari terbaru (atau /sync YYYY-MM-DD / kemarin untuk tanggal tertentu)
 • /log_sc — Catat sesi Strength Training manual (tinggal ketuk tombol pilihan)
 • /rest — Catat hari istirahat atau sakit agar tidak dianggap bolos
 
@@ -91,8 +93,27 @@ HELP_GUIDE_TEXT = """📖 <b>DAFTAR ISI &amp; PANDUAN PACELAB</b>
 • /plan — Lihat daftar latihan aktif, semua fase, ganti plan, atau ubah tanggal race
 
 <b>4. Pengaturan</b>
-• /settings — Morning Check (05:00-09:00 WIB), Update VDOT, Tarik Riwayat, &amp; Re-connect Garmin
+• /settings — Profil VDOT &amp; Pace (/km), Morning Check (05:00-09:00 WIB), Update VDOT, Tarik Riwayat, &amp; Re-connect Garmin
 • /cancel — Batalkan proses input yang sedang berjalan"""
+
+
+def parse_sync_date_arg(args: list[str], today: Optional[date] = None) -> Optional[date]:
+    """Parse optional date argument for /sync (YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, or kemarin)."""
+    if not args:
+        return None
+    ref_today = today or date.today()
+    token = args[0].strip().lower()
+    if token in {"hari_ini", "today"}:
+        return ref_today
+    if token in {"kemarin", "yesterday"}:
+        return ref_today - timedelta(days=1)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", token):
+        return date.fromisoformat(token)
+    m = re.fullmatch(r"(\d{2})[-/](\d{2})[-/](\d{4})", token)
+    if m:
+        day_s, mon_s, yr_s = m.groups()
+        return date(int(yr_s), int(mon_s), int(day_s))
+    raise ValueError("Format tanggal tidak dikenali. Gunakan `YYYY-MM-DD`, `DD-MM-YYYY`, atau `kemarin`.")
 
 
 CATEGORY_ICONS = {
@@ -152,19 +173,21 @@ class PaceLabBot:
         raw_text: str,
         context: ContextTypes.DEFAULT_TYPE,
         edit_message: Any = None,
+        reply_markup: Any = None,
     ) -> None:
         html_text = to_telegram_html(raw_text)
         chunks = split_telegram_message(html_text)
         if edit_message and len(chunks) == 1:
-            await edit_message.edit_text(chunks[0], parse_mode="HTML")
+            await edit_message.edit_text(chunks[0], parse_mode="HTML", reply_markup=reply_markup)
             return
         if edit_message:
             try:
                 await edit_message.delete()
             except Exception:
                 pass
-        for chunk in chunks:
-            await context.bot.send_message(chat_id=chat_id, text=chunk, parse_mode="HTML")
+        for idx, chunk in enumerate(chunks):
+            markup = reply_markup if idx == len(chunks) - 1 else None
+            await context.bot.send_message(chat_id=chat_id, text=chunk, parse_mode="HTML", reply_markup=markup)
 
     async def backfill_user_history(
         self, user_id: int, garmin: GarminService, days: int = 90
@@ -625,22 +648,32 @@ class PaceLabBot:
         token_dump: str,
         status_msg: Any = None,
     ) -> int:
-        self.db.upsert_user(
-            {
-                "chat_id": chat_id,
-                "garmin_email": email,
-                "garmin_password_encrypted": self.cipher.encrypt(password),
-                "garmin_token_encrypted": self.cipher.encrypt(token_dump),
-                "is_active": True,
-            }
-        )
+        user_row = self.db.get_user(chat_id) or {}
+        hr_zones = await asyncio.to_thread(garmin.get_user_hr_zones, user_row.get("hr_max"))
+        user_update: dict[str, Any] = {
+            "chat_id": chat_id,
+            "garmin_email": email,
+            "garmin_password_encrypted": self.cipher.encrypt(password),
+            "garmin_token_encrypted": self.cipher.encrypt(token_dump),
+            "is_active": True,
+        }
+        if hr_zones:
+            user_update["hr_zones"] = hr_zones
+            if hr_zones.get("Z2"):
+                user_update["hr_zone2_min"] = hr_zones["Z2"]["min_bpm"]
+                user_update["hr_zone2_max"] = hr_zones["Z2"]["max_bpm"]
+            if hr_zones.get("hr_max"):
+                user_update["hr_max"] = hr_zones["hr_max"]
+
+        self.db.upsert_user(user_update)
         wellness = await asyncio.to_thread(garmin.get_daily_wellness, date.today())
         self.db.upsert_wellness(chat_id, wellness)
         imported, est_vdot = await self.backfill_user_history(chat_id, garmin, days=90)
         context.user_data.clear()
         vdot_note = f"\n🔍 Estimasi VDOT awal dari riwayat Garmin: {est_vdot} (bisa diubah di /settings)." if est_vdot else ""
+        zone_note = "\n❤️ Zona HR berhasil disinkronkan dari profil Garmin." if hr_zones else ""
         success_text = (
-            f"✅ Garmin berhasil terhubung & token dienkripsi aman! ({imported} riwayat lari terakhir diimpor untuk baseline).{vdot_note}\n"
+            f"✅ Garmin berhasil terhubung & token dienkripsi aman! ({imported} riwayat lari terakhir diimpor untuk baseline).{vdot_note}{zone_note}\n"
             "Ketik /sync untuk evaluasi lari terbaru Anda."
         )
         if status_msg:
@@ -657,15 +690,191 @@ class PaceLabBot:
             await update.message.reply_text("Akun Garmin belum terhubung. Jalankan /connect_garmin terlebih dahulu.")
             return
 
-        loading_msg = await update.message.reply_text("⏳ Menarik data Garmin & menganalisis sesi terbaru...")
+        wib_today = datetime.now(timezone(timedelta(hours=7))).date()
+        try:
+            target_date = parse_sync_date_arg(context.args or [], today=wib_today)
+        except ValueError as exc:
+            await update.message.reply_text(f"❌ {exc}", parse_mode="Markdown")
+            return
+
+        if target_date is None:
+            loading_msg = await update.message.reply_text("⏳ Menarik data Garmin & menganalisis sesi terbaru...")
+        else:
+            loading_msg = await update.message.reply_text(
+                f"⏳ Menarik data Garmin & mengevaluasi sesi pada `{target_date.isoformat()}`...",
+                parse_mode="Markdown",
+            )
         try:
             garmin = self._get_garmin_for_user(user)
-            await self.sync_and_evaluate_user(user, garmin, context, force_latest=True, loading_msg=loading_msg)
+            if target_date is None:
+                await self.sync_and_evaluate_user(user, garmin, context, force_latest=True, loading_msg=loading_msg)
+            else:
+                await self.evaluate_runs_for_date(user, garmin, target_date, context, loading_msg=loading_msg)
         except GarminAuthError:
             try:
                 await loading_msg.delete()
             except Exception:
                 pass
+            await self._send_reconnect_prompt(chat_id, context)
+
+    async def evaluate_runs_for_date(
+        self,
+        user: dict[str, Any],
+        garmin: GarminService,
+        target_date: date,
+        context: ContextTypes.DEFAULT_TYPE,
+        loading_msg: Any = None,
+        force_reeval: bool = False,
+        target_garmin_id: Optional[str] = None,
+    ) -> None:
+        """Evaluate all running sessions on target_date chronologically (with Opsi A cache)."""
+        chat_id = user["chat_id"]
+        runs = await asyncio.to_thread(garmin.get_runs_by_date, target_date)
+        if target_garmin_id:
+            runs = [r for r in runs if str(r.get("activityId")) == str(target_garmin_id)]
+
+        if not runs:
+            msg = f"Tidak ditemukan aktivitas lari pada `{target_date.isoformat()}`."
+            if loading_msg:
+                await loading_msg.edit_text(msg, parse_mode="Markdown")
+            else:
+                await context.bot.send_message(chat_id=chat_id, text=msg, parse_mode="Markdown")
+            return
+
+        # Sync historical strength window [target_date - 5d, target_date] silently for 48h rule accuracy
+        strength_acts = await asyncio.to_thread(garmin.get_strength_for_window, target_date, 5)
+        for s_act in strength_acts:
+            s_id = str(s_act.get("activityId") or "")
+            if s_id and not self.db.activity_exists(s_id):
+                guess_focus, _ = await asyncio.to_thread(garmin.get_strength_focus, s_id)
+                s_local = s_act.get("startTimeLocal") or ""
+                self.db.log_activity(
+                    {
+                        "user_id": chat_id,
+                        "garmin_activity_id": s_id,
+                        "activity_date": s_local[:10] or target_date.isoformat(),
+                        "activity_started_at": self._format_garmin_start_iso(s_local),
+                        "activity_type": "strength",
+                        "sc_focus": guess_focus,
+                        "session_label": s_act.get("activityName") or "Strength",
+                        "duration_seconds": int(round(float(s_act.get("duration") or 0))),
+                    }
+                )
+
+        wellness = await asyncio.to_thread(garmin.get_daily_wellness, target_date)
+        self.db.upsert_wellness(chat_id, wellness)
+        active_block = self.db.get_active_block(chat_id)
+
+        first_msg_target = loading_msg
+        for run in runs:
+            act_id = str(run.get("activityId") or "")
+            if not act_id:
+                continue
+
+            existing = self.db.get_activity_by_garmin_id(chat_id, act_id)
+            if existing and existing.get("ai_evaluation") and not force_reeval:
+                kb = InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("🔄 Evaluasi Ulang", callback_data=f"reeval_{act_id}")]]
+                )
+                await self._send_formatted(
+                    chat_id,
+                    str(existing["ai_evaluation"]),
+                    context,
+                    edit_message=first_msg_target,
+                    reply_markup=kb,
+                )
+                first_msg_target = None
+                continue
+
+            run_start_local = run.get("startTimeLocal") or ""
+            ref_iso = self._format_garmin_start_iso(run_start_local)
+            ref_dt = datetime.fromisoformat(ref_iso) if ref_iso else datetime.combine(
+                target_date, datetime.max.time(), tzinfo=timezone(timedelta(hours=7))
+            )
+
+            details = await asyncio.to_thread(garmin.get_activity_details, act_id)
+            baseline = self.db.get_baseline_metrics(
+                chat_id,
+                days=28,
+                reference_date=target_date,
+                reference_dt=ref_dt,
+                exclude_garmin_id=act_id,
+            )
+            analysis = analyze_run(
+                run,
+                details,
+                wellness_today=wellness,
+                baseline=baseline,
+                active_block=active_block,
+            )
+            evaluation_text = await asyncio.to_thread(
+                self.coach.evaluate_run,
+                analysis,
+                wellness_today=wellness,
+                baseline=baseline,
+                recent_sc_hours_ago=baseline.get("last_lower_sc_hours_ago"),
+            )
+            self.db.upsert_activity_log(
+                {
+                    "user_id": chat_id,
+                    "garmin_activity_id": act_id,
+                    "activity_date": target_date.isoformat(),
+                    "activity_started_at": ref_iso,
+                    "activity_type": "run",
+                    "session_label": analysis.activity_name,
+                    "distance_km": analysis.distance_km,
+                    "duration_seconds": analysis.duration_seconds,
+                    "raw_pace_sec_per_km": analysis.raw_pace_sec_per_km,
+                    "gap_pace_sec_per_km": analysis.gap_pace_sec_per_km,
+                    "avg_hr": analysis.avg_hr,
+                    "max_hr": analysis.max_hr,
+                    "efficiency_factor": analysis.efficiency_factor,
+                    "cardiac_drift_pct": analysis.cardiac_drift_pct,
+                    "gct_balance_left_pct": analysis.gct_balance_left_pct,
+                    "avg_cadence": analysis.avg_cadence,
+                    "signal_status": analysis.signal_status,
+                    "ai_evaluation": evaluation_text,
+                }
+            )
+            await self._send_formatted(
+                chat_id,
+                evaluation_text,
+                context,
+                edit_message=first_msg_target,
+            )
+            first_msg_target = None
+
+    async def reeval_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        await query.answer()
+        chat_id = update.effective_chat.id
+        act_id = query.data.replace("reeval_", "", 1)
+
+        user = self.db.get_user(chat_id)
+        if not user or not user.get("garmin_token_encrypted"):
+            await query.message.reply_text("Akun Garmin belum terhubung. Jalankan /connect_garmin terlebih dahulu.")
+            return
+
+        existing = self.db.get_activity_by_garmin_id(chat_id, act_id)
+        if not existing or not existing.get("activity_date"):
+            await query.edit_message_text("Data aktivitas tidak ditemukan di database.")
+            return
+
+        target_date = date.fromisoformat(str(existing["activity_date"])[:10])
+        await query.edit_message_text("⏳ Mengevaluasi ulang sesi dengan konteks historis terbaru...")
+        try:
+            garmin = self._get_garmin_for_user(user)
+            await self.evaluate_runs_for_date(
+                user,
+                garmin,
+                target_date,
+                context,
+                loading_msg=query.message,
+                force_reeval=True,
+                target_garmin_id=act_id,
+            )
+        except GarminAuthError:
+            await query.message.delete()
             await self._send_reconnect_prompt(chat_id, context)
 
     def _format_garmin_start_iso(self, start_time_local: str) -> Optional[str]:
@@ -1224,8 +1433,9 @@ class PaceLabBot:
         mc_status = "ON" if user.get("morning_check_enabled") else "OFF"
         kb = InlineKeyboardMarkup(
             [
+                [InlineKeyboardButton("🎯 Profil VDOT & Pace", callback_data="settings_vdot_profile")],
                 [InlineKeyboardButton(f"🌅 Morning Check: {mc_status}", callback_data="toggle_morning")],
-                [InlineKeyboardButton("🎯 Update VDOT", callback_data="settings_vdot")],
+                [InlineKeyboardButton("✏️ Update VDOT", callback_data="settings_vdot")],
                 [InlineKeyboardButton("📥 Tarik Riwayat 90 Hari", callback_data="settings_backfill")],
                 [InlineKeyboardButton("🔄 Re-connect Garmin", callback_data="reconnect_garmin")],
             ]
@@ -1276,7 +1486,19 @@ class PaceLabBot:
         user = self.db.get_user(chat_id)
         if not user:
             return
-        if query.data == "toggle_morning":
+        if query.data == "settings_vdot_profile":
+            if not user.get("hr_zones") and user.get("garmin_token_encrypted"):
+                try:
+                    garmin = self._get_garmin_for_user(user)
+                    hr_zones = await asyncio.to_thread(garmin.get_user_hr_zones, user.get("hr_max"))
+                    if hr_zones:
+                        self.db.upsert_user({"chat_id": chat_id, "hr_zones": hr_zones})
+                        user = {**user, "hr_zones": hr_zones}
+                except Exception:
+                    pass
+            profile_txt = format_vdot_profile_text(user)
+            await self._send_formatted(chat_id, profile_txt, context)
+        elif query.data == "toggle_morning":
             new_val = not bool(user.get("morning_check_enabled"))
             self.db.upsert_user({"chat_id": chat_id, "morning_check_enabled": new_val})
             await query.edit_message_text(f"✅ Morning Check diubah menjadi: {'ON' if new_val else 'OFF'}")

@@ -198,7 +198,8 @@ def main() -> None:
     app.add_handler(CommandHandler("help", ctrl.help_cmd))
     app.add_handler(CallbackQueryHandler(ctrl.dashboard_callback, pattern="^dash_"))
     app.add_handler(CallbackQueryHandler(ctrl.quick_log_callback, pattern="^(quick_(sc|rest)_|sc_confirm_)"))
-    app.add_handler(CallbackQueryHandler(ctrl.settings_callback, pattern="^(toggle_morning|settings_backfill)$"))
+    app.add_handler(CallbackQueryHandler(ctrl.settings_callback, pattern="^(toggle_morning|settings_backfill|settings_vdot_profile)$"))
+    app.add_handler(CallbackQueryHandler(ctrl.reeval_callback, pattern="^reeval_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ctrl.unknown_text_handler))
 
     jq = app.job_queue

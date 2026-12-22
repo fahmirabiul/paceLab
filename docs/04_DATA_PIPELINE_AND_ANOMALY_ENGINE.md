@@ -30,6 +30,8 @@ Dokumen ini menetapkan alur penarikan data Garmin, perhitungan anomali di Python
    - Menarik aktivitas *Strength Training* dari Garmin untuk mendeteksi jadwal latihan beban dan mengawal aturan jeda minimal 48 jam sebelum *Quality/Long Run* khusus untuk **S&C Lower Body beban berat** (*Upper Body/Core/Ringan* tidak memblokir sesi lari).
 3. **Wellness Harian:**
    - Durasi tidur aktual (jam & menit), *Sleep Score* (pelengkap), *Resting Heart Rate (RHR)*, serta *HRV Status* / *Body Battery* (jika tersedia).
+4. **Profil & Zona HR (`get_heart_rate_zones`):**
+   - Menarik konfigurasi zona HR (Z1–Z5) langsung dari akun Garmin user jika sudah diset. Jika kosong/tidak tersedia di Garmin, sistem otomatis **fallback** menghitung zona dari *HR Max* user.
 
 ---
 
@@ -50,6 +52,8 @@ Python menghitung metrik berikut dan menentukan status sinyal (`🟢` / `🟡` /
 5. **Recovery & Utang Tidur:**
    - Tidur aktual `< 7 jam` (1 malam = `🟡`; `< 6 jam` atau 2+ malam beruntun = `🔴`).
    - *RHR* naik `≥ +5 bpm` di atas baseline 14 hari -> `🟡`/`🔴`.
+6. **Akurasi Konteks Historis (Evaluasi Tanggal Lampau):**
+   - Saat mengevaluasi aktivitas pada tanggal tertentu di masa lalu, seluruh *baseline* (tren EF 14–28 hari, tidur malam sebelumnya, RHR hari sesi, serta cek jeda S&C 48 jam) dihitung secara kronologis **mundur relatif terhadap tanggal aktivitas tersebut**.
 
 ---
 
