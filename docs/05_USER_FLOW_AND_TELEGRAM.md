@@ -21,7 +21,8 @@ Berjalan berurutan (*conversational state machine*) untuk setiap `chat_id` baru:
    - **2FA/MFA Kondisional:** Akun tanpa 2FA cukup **1x input** (email + password). Jika server Garmin meminta OTP (akun dengan 2FA/MFA), bot memunculkan langkah input kode OTP 1x saat login.
    - **Token Expired:** Jika *auto-sync* gagal karena token kedaluwarsa, bot mengirim notifikasi dengan tombol `[Re-connect Garmin]`.
 3. **Target Race (1 atau 2):**
-   - Input Race 1 (wajib: nama, jarak, tanggal) & Race 2 (opsional).
+   - Input Race 1 (wajib: nama, jarak, tanggal eksak `YYYY-MM-DD` atau estimasi bulan `YYYY-MM`) & Race 2 (opsional).
+   - Jika memakai estimasi bulan, ditandai `is_estimated_date = true` (`~Estimasi`).
 4. **Penentuan VDOT Awal (Hybrid):**
    - User memilih: **Auto-Scan Garmin** (90 hari terakhir) untuk usulan VDOT, **atau Input Manual** (VDOT / hasil TT 5K–10K).
 5. **Pemilihan Mode Plan (Hybrid):**

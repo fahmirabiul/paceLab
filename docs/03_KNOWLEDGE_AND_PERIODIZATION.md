@@ -59,9 +59,8 @@ Sistem menghitung mundur dari tanggal **Race 1**:
 - **Lockout Kenaikan:** VDOT tidak dinaikkan setiap minggu; minimal setelah **4–6 minggu** latihan konsisten atau lewat bukti TT/Race valid.
 - **Safety Rule (Turun):** Jika absen lari $> 10\text{--}14$ hari (sakit/cedera/libur panjang), sistem menyarankan penurunan VDOT sementara sebesar **1–2 poin**.
 
-### B. Prioritas Pemangkasan Sesi & *Never Double Up*
-Jika waktu user sempit atau kurang tidur di tengah minggu, pemangkasan mengikuti urutan prioritas:
-1. **Long Run** (Prioritas 1 — dipertahankan paling akhir).
-2. **Quality / Easy + Strides** (Prioritas 2).
-3. **Easy Murni** (Prioritas 3 — paling aman dikorbankan).
+### B. Prioritas Pemangkasan Sesi, Jadwal Fleksibel & *Never Double Up*
+- **Periodisasi Mingguan > Kunci Hari:** Jadwal mingguan berfokus pada ketercapaian kuota mingguan (*Weekly Quota*), bukan mengunci mati hari kalender. Jika user menggeser hari latihan karena kesibukan atau ada hari yang kosong, bot **tidak boleh menyalahkan** (cukup menyinggung netral dan menjaga prioritas mingguan).
+- **Prioritas Pemangkasan:** Jika waktu sempit atau kurang tidur: `1. Long Run` > `2. Quality / Easy + Strides` > `3. Easy Murni`.
 - **Never Double Up:** Sesi terlewat **tidak pernah digabung** ke hari berikutnya.
+- **Prehab Fleksibel:** Sesi Prehab tidak ditagih sebagai kuota terpisah; muncul sebagai rekomendasi saat terdeteksi anomali biomekanika/kelelahan.

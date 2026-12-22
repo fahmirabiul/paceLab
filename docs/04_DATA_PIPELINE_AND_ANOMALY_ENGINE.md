@@ -8,11 +8,11 @@ Dokumen ini menetapkan alur penarikan data Garmin, perhitungan anomali di Python
 
 ### A. Kepemilikan Training Block (Per-User)
 1. **Mode BYOP (*Bring Your Own Plan*):**
-   - Diperuntukkan bagi user yang sudah memiliki rencana latihan sendiri (misal dari Gemini Web + NotebookLM).
-   - **Cara Input:** User mengirim file `.md` atau *paste* teks rencana ke Telegram -> Python/Gemini melakukan *parsing* ke struktur JSON di Supabase -> Bot menampilkan ringkasan untuk dikonfirmasi & dikunci user.
-   - **Aturan Proteksi (*Read-Only Plan*):** Bot dilarang mengubah isi *Training Block* di database. Jika muncul *Red Flag* atau sesi terlewat, bot hanya memberikan **saran penyesuaian taktis** di pesan evaluasi.
+   - Diperuntukkan bagi user yang sudah memiliki rencana latihan sendiri (baik berupa daftar menu mingguan bebas hari, jadwal `Senin–Minggu`, maupun fase blok).
+   - **Struktur Seragam (`Weekly Quota + Optional Day`):** Parser AI mengubah teks/file `.md` menjadi objek sesi terstandar (`category`: `easy`/`quality`/`long_run`/`strength`, `label`, `count`, `day` opsional atau `null`). Sesi *Prehab* tidak dihitung sebagai kuota wajib terpisah.
+   - **Aturan Proteksi (*Read-Only Plan* & Non-Punitive):** Bot dilarang mengubah isi *Training Block* di database dan tidak menghakimi jika hari lari bergeser atau kosong. Fokus evaluasi adalah periodisasi mingguan dan saran penyesuaian taktis saat ada *Red Flag*.
 2. **Mode Auto-Generate:**
-   - Diperuntukkan bagi user baru yang belum memiliki *training block*. Bot menyusun blok latihan otomatis menggunakan *Engine Periodisasi Jack Daniels* (Tahap 3).
+   - Diperuntukkan bagi user baru yang belum memiliki *training block*. Bot menyusun blok latihan otomatis menggunakan *Engine Periodisasi Jack Daniels* (Tahap 3), serta mendukung tanggal race estimasi (`is_estimated_date`).
 
 ### B. Penentuan VDOT Awal (Hybrid)
 - **Auto-Scan Garmin:** Bot memindai riwayat aktivitas 90 hari terakhir untuk mengusulkan VDOT awal (bagi user yang belum tahu VDOT-nya).

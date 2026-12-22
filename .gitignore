@@ -1,6 +1,7 @@
 # Environment & Secrets
 .env
 .env.*
+.garth_test_session*
 *.pem
 *.key
 
