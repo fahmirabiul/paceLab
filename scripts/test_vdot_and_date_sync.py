@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from src.analytics import analyze_run
 from src.bot import HELP_GUIDE_TEXT, PaceLabBot, parse_sync_date_arg
 from src.db import Database
 from src.formatting import to_telegram_html
@@ -187,9 +188,59 @@ async def _run_date_sync_scenarios() -> None:
     print("[PASS] 4. Multi-Session Date Sync + Opsi A Cache + [Evaluasi Ulang] Button")
 
 
+def test_autolap_active_easy_and_long_not_cruise_intervals() -> None:
+    # Regression test: 8.77 km Easy Run with 9 Garmin auto-laps tagged ACTIVE (0 RECOVERY laps)
+    easy_9laps = {
+        "activityId": "easy_auto_9",
+        "startTimeLocal": "2026-12-21 06:00:00",
+        "activityName": "Running",
+        "distance": 8770.0,
+        "duration": 3630.0,  # ~6:54/km
+        "averageHR": 146,
+        "averageRunningCadenceInStepsPerMinute": 173,
+    }
+    auto_laps = [
+        {"type": "ACTIVE", "intensityType": "ACTIVE", "distance": 1000, "duration": 414, "averageHR": 146, "averageRunCadence": 173}
+        for _ in range(8)
+    ] + [
+        {"type": "ACTIVE", "intensityType": "ACTIVE", "distance": 770, "duration": 318, "averageHR": 148, "averageRunCadence": 173}
+    ]
+    res_easy = analyze_run(
+        easy_9laps,
+        {"typed_splits": {"splits": auto_laps}, "splits": {"lapDTOs": auto_laps}, "hr_zones": [{"zoneNumber": 2, "secsInZone": 3400}]},
+    )
+    assert res_easy.is_interval_workout is False
+    assert res_easy.session_category == "easy"
+    assert res_easy.activity_name == "Easy Run"
+
+    # Regression test: 14 km Long Run with 14 ACTIVE auto-laps
+    long_14laps = {
+        "activityId": "long_auto_14",
+        "startTimeLocal": "2026-12-20 06:00:00",
+        "activityName": "Running",
+        "distance": 14000.0,
+        "duration": 5880.0,
+        "averageHR": 148,
+        "averageRunningCadenceInStepsPerMinute": 172,
+    }
+    long_laps = [
+        {"type": "ACTIVE", "intensityType": "ACTIVE", "distance": 1000, "duration": 420, "averageHR": 148, "averageRunCadence": 172}
+        for _ in range(14)
+    ]
+    res_long = analyze_run(
+        long_14laps,
+        {"typed_splits": {"splits": long_laps}, "splits": {"lapDTOs": long_laps}, "hr_zones": [{"zoneNumber": 2, "secsInZone": 5400}]},
+    )
+    assert res_long.is_interval_workout is False
+    assert res_long.session_category == "long_run"
+    assert res_long.activity_name == "Long Run"
+    print("[PASS] 5. Regression: Garmin ACTIVE Auto-Laps Classify as Easy/Long Run (Not Cruise Intervals)")
+
+
 if __name__ == "__main__":
     test_vdot_paces_and_hr_zones()
     test_parse_sync_date_arg()
     test_chronological_baseline_excludes_future()
     asyncio.run(_run_date_sync_scenarios())
+    test_autolap_active_easy_and_long_not_cruise_intervals()
     print("=== ALL VDOT & DATE SYNC TESTS PASSED ===")

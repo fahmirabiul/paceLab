@@ -76,27 +76,35 @@ def extract_work_laps_summary(details: dict[str, Any]) -> Optional[dict[str, Any
     work_laps: list[dict[str, Any]] = []
     rec_laps: list[dict[str, Any]] = []
 
-    if typed_laps:
-        for lap in typed_laps:
+    def _split_work_and_rec(laps: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        explicit_intervals: list[dict[str, Any]] = []
+        active_laps: list[dict[str, Any]] = []
+        rest_laps: list[dict[str, Any]] = []
+        for lap in laps:
             l_type = (lap.get("type") or lap.get("intensityType") or "").upper()
-            if l_type in ("INTERVAL", "ACTIVE"):
-                work_laps.append(lap)
+            if l_type == "INTERVAL":
+                explicit_intervals.append(lap)
+            elif l_type == "ACTIVE":
+                active_laps.append(lap)
             elif l_type in ("RECOVERY", "REST"):
-                rec_laps.append(lap)
+                rest_laps.append(lap)
 
-    # Fallback: inspect raw lapDTOs if typed_splits had no explicit INTERVAL/RECOVERY
+        # True structured interval workouts tag laps as INTERVAL, OR pair ACTIVE reps with RECOVERY/REST laps.
+        # Steady Easy/Long runs with 1-km auto-laps are tagged ACTIVE with 0 recovery laps -> NOT intervals.
+        if len(explicit_intervals) >= 2:
+            return explicit_intervals, rest_laps
+        if len(active_laps) >= 2 and len(rest_laps) >= len(active_laps) - 1:
+            return active_laps, rest_laps
+        return [], []
+
+    if typed_laps:
+        work_laps, rec_laps = _split_work_and_rec(typed_laps)
+
+    # Fallback: inspect raw lapDTOs if typed_splits had no structured interval/recovery pattern
     if len(work_laps) < 2:
         raw_laps = (details.get("splits") or {}).get("lapDTOs") or []
-        tagged_work = [
-            l for l in raw_laps if (l.get("intensityType") or "").upper() in ("INTERVAL", "ACTIVE")
-        ]
-        tagged_rec = [
-            l for l in raw_laps if (l.get("intensityType") or "").upper() in ("RECOVERY", "REST")
-        ]
-        if len(tagged_work) >= 2:
-            work_laps = tagged_work
-            rec_laps = tagged_rec
-        elif len(raw_laps) >= 4:
+        work_laps, rec_laps = _split_work_and_rec(raw_laps)
+        if len(work_laps) < 2 and len(raw_laps) >= 4:
             # Heuristic: walking recovery laps (<135 spm) paired with faster running laps
             walk_laps = [
                 l for l in raw_laps if 0 < (l.get("averageRunCadence") or 180) < 135
@@ -108,7 +116,7 @@ def extract_work_laps_summary(details: dict[str, Any]) -> Optional[dict[str, Any
                 and 10 <= (l.get("duration") or 0) <= 360
                 and 100 <= (l.get("distance") or 0) <= 2100
             ]
-            if len(walk_laps) >= 2 and len(fast_laps) >= 2:
+            if len(walk_laps) >= max(2, len(fast_laps) // 2) and len(fast_laps) >= 2:
                 work_laps = fast_laps
                 rec_laps = walk_laps
 
