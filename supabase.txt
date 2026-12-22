@@ -1,1 +1,5 @@
+project url : https://blchfjshuikdtfsnqdcr.supabase.co
+db name : pacelab-db
+service_role : eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJsY2hmanNodWlrZHRmc25xZGNyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc5Nzg4MTU2MSwiZXhwIjoyMTEzNDU3NTYxfQ.Mdq86KCTwBuiCbXWWya5KBvMsGjHbZCvqDpyD9URbzw
+
 T42ngk4l4n!
