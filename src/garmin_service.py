@@ -112,6 +112,18 @@ class GarminService:
         ]
         return runs[:limit]
 
+    def get_runs_last_days(self, days: int = 90, max_scan: int = 100) -> list[dict[str, Any]]:
+        """Fetch all running activities within the last N days."""
+        cutoff = (date.today() - timedelta(days=days)).isoformat()
+        activities = self.client.get_activities(0, max_scan)
+        runs = []
+        for a in activities:
+            type_key = (a.get("activityType", {}).get("typeKey", "")).lower()
+            start_local = (a.get("startTimeLocal") or "")[:10]
+            if "running" in type_key and start_local >= cutoff:
+                runs.append(a)
+        return runs
+
     def get_recent_strength(self, days: int = 7) -> list[dict[str, Any]]:
         cutoff = (date.today() - timedelta(days=days)).isoformat()
         activities = self.client.get_activities(0, 20)

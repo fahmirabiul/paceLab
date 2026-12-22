@@ -120,7 +120,7 @@ def test_ai_readability_and_db(rep_analysis) -> None:
             "today": "2026-12-22",
             "total_km": 5.01,
             "run_count": 1,
-            "realized_counts": {"easy": 0, "quality": 1, "long_run": 0, "strength": 1},
+            "realized_counts": {"easy": 0, "quality": 1, "long_run": 0, "strength_performance_lower": 0, "strength_upper": 1},
             "runs": [{"date": "2026-12-22", "label": "Repetition 200m/400m", "km": 5.01, "signal": "red"}],
             "strength_sessions": [{"date": "2026-12-21", "sc_focus": "upper", "label": "Strength"}],
             "wellness_week": [{"date": "2026-12-22", "sleep": "5 jam 43 menit", "rhr": 51, "hrv_status": "LOW"}],

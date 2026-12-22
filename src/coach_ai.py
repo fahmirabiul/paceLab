@@ -137,14 +137,19 @@ Data Hasil Pre-Computation Python:
         if self.nippard_sc:
             knowledge_blocks.append(self.nippard_sc)
 
+        counts = meso_context.get("realized_counts") or {}
+        sc_lower_cnt = counts.get("strength_performance_lower", 0)
+        sc_upper_cnt = counts.get("strength_upper", 0)
+        sc_header = f"S&C Lari: **{sc_lower_cnt} sesi**" + (f" (+{sc_upper_cnt} Upper)" if sc_upper_cnt else "")
+
         prompt = f"""Buat evaluasi **Tingkat Meso (Mingguan & Blok Aktif)** dengan struktur PERSIS seperti ini (beri 1 baris kosong antar-bullet, maks 1-2 kalimat per bullet):
 
 📊 **RINGKASAN MESO ({meso_context.get('week_start')} s/d {meso_context.get('today')})**
-Volume: **{meso_context.get('total_km')} km** | Lari: **{meso_context.get('run_count')} sesi** | S&C: **{len(meso_context.get('strength_sessions') or [])} sesi**
+Volume: **{meso_context.get('total_km')} km** | Lari: **{meso_context.get('run_count')} sesi** | {sc_header}
 
-• **Progres Blok & Kuota:** [Status ketercapaian kuota minggu ini vs target blok; saran konkret untuk sisa pekan tanpa menyalahkan hari bergeser & patuh Never Double Up + Long Run <= 30%]
+• **Progres Blok & Kuota:** [Status ketercapaian kuota lari minggu ini vs target blok; saran konkret untuk sisa pekan tanpa menyalahkan hari bergeser & patuh Never Double Up + Long Run <= 30%]
 
-• **S&C & Timing:** [Evaluasi `strength_sessions` beserta tanggal dan `sc_focus`-nya; ingat Upper Body aman & tidak memicu aturan 48 jam, hanya waspadai Lower/Full Body <48j sebelum VO2max/R-Pace. Jangan tagih Prehab]
+• **S&C & Timing:** [ATURAN MUTLAK: Hanya `strength_performance_lower` (Lower/Full Body) yang melunasi kuota S&C lari. Sesi `strength_upper` (Upper Body) hanyalah aktivitas tambahan non-kuota lari dan aman dari aturan jeda 48 jam. Jelaskan apakah kuota S&C lari pekan ini sudah terpenuhi atau masih kurang. Jangan tagih Prehab]
 
 • **Pemulihan Pekan Ini:** [Rangkum tidur aktual (`X jam Y menit`), RHR, & HRV pekan ini beserta 1 arahan beban untuk 1-2 hari ke depan]
 
@@ -172,7 +177,7 @@ VDOT Aktif: **{makro_context.get('vdot') or '-'}** | Volume 90 Hari: **{makro_co
 
 • **Hitung Mundur Race:** [Sebutkan sisa pekan menuju Target Race 1 (dan Race 2 jika ada); tambahkan `~Estimasi` jika `is_estimated_date` bernilai true]
 
-• **Tren Aerobik (EF):** [Evaluasi arah `ef_trend_90d` dan kecukupan sampel data saat ini]
+• **Tren Aerobik (Easy & Long Run):** [Terjemahkan `easy_pace_hr_comparison` & `ef_trend_90d` ke bahasa pelari nyata—misal perbandingan rata-rata pace Easy/GAP pada HR yang setara antara awal vs akhir periode—bukan sekadar menyebut angka rasio EF mentah. Jika total lari 90 hari < 3 sesi, sarankan user menekan tombol Tarik Riwayat 90 Hari]
 
 • **Kesiapan & VDOT:** [Bandingkan VDOT saat ini dengan tuntutan target pace race, serta keputusan apakah VDOT dipertahankan/dinaikkan/diturunkan sesuai lockout 4-6 minggu]
 

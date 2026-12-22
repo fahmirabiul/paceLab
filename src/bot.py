@@ -167,10 +167,10 @@ class PaceLabBot:
             await context.bot.send_message(chat_id=chat_id, text=chunk, parse_mode="HTML")
 
     async def backfill_user_history(
-        self, user_id: int, garmin: GarminService, limit: int = 25
+        self, user_id: int, garmin: GarminService, days: int = 90
     ) -> tuple[int, Optional[float]]:
-        """Import recent Garmin runs into activity_logs and estimate VDOT if missing."""
-        runs = await asyncio.to_thread(garmin.get_recent_runs, limit)
+        """Import running activities within last N days (plus recent 7d strength) for baseline & /makro."""
+        runs = await asyncio.to_thread(garmin.get_runs_last_days, days, 100)
         inserted = 0
         best_vdot: Optional[float] = None
         for run in runs:
@@ -206,6 +206,27 @@ class PaceLabBot:
                 }
             )
             inserted += 1
+
+        # Also backfill recent 7d strength activities silently so 48h rule & weekly meso stay accurate
+        strength_acts = await asyncio.to_thread(garmin.get_recent_strength, 7)
+        for s_act in strength_acts:
+            s_id = str(s_act.get("activityId"))
+            if not s_id or self.db.activity_exists(s_id):
+                continue
+            guess_focus, _ = await asyncio.to_thread(garmin.get_strength_focus, s_id)
+            start_local = s_act.get("startTimeLocal") or ""
+            self.db.log_activity(
+                {
+                    "user_id": user_id,
+                    "garmin_activity_id": s_id,
+                    "activity_date": start_local[:10],
+                    "activity_started_at": self._format_garmin_start_iso(start_local),
+                    "activity_type": "strength",
+                    "sc_focus": guess_focus,
+                    "session_label": s_act.get("activityName") or "Strength",
+                    "duration_seconds": int(round(float(s_act.get("duration") or 0))),
+                }
+            )
 
         user = self.db.get_user(user_id)
         applied_vdot = None
@@ -615,7 +636,7 @@ class PaceLabBot:
         )
         wellness = await asyncio.to_thread(garmin.get_daily_wellness, date.today())
         self.db.upsert_wellness(chat_id, wellness)
-        imported, est_vdot = await self.backfill_user_history(chat_id, garmin, limit=25)
+        imported, est_vdot = await self.backfill_user_history(chat_id, garmin, days=90)
         context.user_data.clear()
         vdot_note = f"\n🔍 Estimasi VDOT awal dari riwayat Garmin: {est_vdot} (bisa diubah di /settings)." if est_vdot else ""
         success_text = (
@@ -737,10 +758,8 @@ class PaceLabBot:
                 ex_hint = f"\nGerakan: {', '.join(exercises)}" if exercises else ""
                 kb = InlineKeyboardMarkup(
                     [
-                        [
-                            InlineKeyboardButton("💪 Upper / Core", callback_data=f"sc_confirm_{s_id}_upper"),
-                            InlineKeyboardButton("🏋️ Lower / Full Body", callback_data=f"sc_confirm_{s_id}_lower_full"),
-                        ]
+                        [InlineKeyboardButton("💪 Upper / Core (Non-Kuota Lari)", callback_data=f"sc_confirm_{s_id}_upper")],
+                        [InlineKeyboardButton("🏋️ Lower / Full Body (S&C Lari)", callback_data=f"sc_confirm_{s_id}_lower_full")],
                     ]
                 )
                 await context.bot.send_message(
@@ -823,6 +842,14 @@ class PaceLabBot:
         summary = self.db.get_makro_summary(chat_id)
         text = await asyncio.to_thread(self.coach.evaluate_makro, summary)
         await self._send_formatted(chat_id, text, context, edit_message=loading)
+        if summary.get("total_runs_90d", 0) < 3:
+            kb = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("📥 Tarik Riwayat 90 Hari dari Garmin", callback_data="settings_backfill")]]
+            )
+            await update.message.reply_text(
+                "Data 90 hari di database masih minim. Klik tombol di bawah untuk mengimpor riwayat Garmin Anda:",
+                reply_markup=kb,
+            )
 
     async def log_sc_cmd(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not context.args:
@@ -1135,6 +1162,14 @@ class PaceLabBot:
             summary = self.db.get_makro_summary(chat_id)
             text = await asyncio.to_thread(self.coach.evaluate_makro, summary)
             await self._send_formatted(chat_id, text, context, edit_message=loading)
+            if summary.get("total_runs_90d", 0) < 3:
+                kb = InlineKeyboardMarkup(
+                    [[InlineKeyboardButton("📥 Tarik Riwayat 90 Hari dari Garmin", callback_data="settings_backfill")]]
+                )
+                await query.message.reply_text(
+                    "Data 90 hari di database masih minim. Klik tombol di bawah untuk mengimpor riwayat Garmin Anda:",
+                    reply_markup=kb,
+                )
         elif action == "dash_plan":
             text, kb = self._build_plan_overview(chat_id)
             await query.message.reply_text(text, parse_mode="HTML", reply_markup=kb)
@@ -1191,7 +1226,7 @@ class PaceLabBot:
             [
                 [InlineKeyboardButton(f"🌅 Morning Check: {mc_status}", callback_data="toggle_morning")],
                 [InlineKeyboardButton("🎯 Update VDOT", callback_data="settings_vdot")],
-                [InlineKeyboardButton("📥 Tarik Riwayat 30-60 Hari", callback_data="settings_backfill")],
+                [InlineKeyboardButton("📥 Tarik Riwayat 90 Hari", callback_data="settings_backfill")],
                 [InlineKeyboardButton("🔄 Re-connect Garmin", callback_data="reconnect_garmin")],
             ]
         )
@@ -1249,10 +1284,10 @@ class PaceLabBot:
             if not user.get("garmin_token_encrypted"):
                 await query.message.reply_text("Akun Garmin belum terhubung.")
                 return
-            msg = await query.message.reply_text("⏳ Mengimpor riwayat lari 30-60 hari dari Garmin...")
+            msg = await query.message.reply_text("⏳ Mengimpor riwayat lari 90 hari terakhir dari Garmin...")
             try:
                 garmin = self._get_garmin_for_user(user)
-                imported, est_vdot = await self.backfill_user_history(chat_id, garmin, limit=25)
+                imported, est_vdot = await self.backfill_user_history(chat_id, garmin, days=90)
                 vdot_note = f"\n🔍 Estimasi VDOT dari riwayat Anda: {est_vdot}" if est_vdot else ""
                 await msg.edit_text(
                     f"✅ Selesai! {imported} riwayat lari baru berhasil diimpor untuk analisis Makro & baseline.{vdot_note}"

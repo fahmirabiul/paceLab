@@ -300,7 +300,13 @@ class Database:
         rests = [a for a in acts if a.get("activity_type") == "rest"]
         total_km = round(sum(float(r.get("distance_km") or 0) for r in runs), 2)
 
-        realized_counts = {"easy": 0, "quality": 0, "long_run": 0, "strength": len(strengths)}
+        realized_counts = {
+            "easy": 0,
+            "quality": 0,
+            "long_run": 0,
+            "strength_performance_lower": len([s for s in strengths if s.get("sc_focus") == "lower_full"]),
+            "strength_upper": len([s for s in strengths if s.get("sc_focus") == "upper"]),
+        }
         for r in runs:
             lbl = (r.get("session_label") or "").lower()
             if "long" in lbl:
@@ -368,13 +374,38 @@ class Database:
         cutoff_90 = (today - timedelta(days=90)).isoformat()
         runs = (
             self.client.table("activity_logs")
-            .select("activity_date,distance_km,efficiency_factor,signal_status")
+            .select("activity_date,session_label,distance_km,gap_pace_sec_per_km,avg_hr,efficiency_factor,signal_status")
             .eq("user_id", user_id)
             .eq("activity_type", "run")
             .gte("activity_date", cutoff_90)
             .order("activity_date")
             .execute()
         ).data or []
+
+        def _is_steady_aerobic(r: dict[str, Any]) -> bool:
+            lbl = (r.get("session_label") or "").lower()
+            return not any(
+                k in lbl for k in ("rep", "interval", "quality", "tempo", "threshold", "speed", "track")
+            )
+
+        steady_runs = [r for r in runs if _is_steady_aerobic(r) and r.get("efficiency_factor")]
+        pace_hr_comparison = None
+        if len(steady_runs) >= 4:
+            early = steady_runs[: len(steady_runs) // 2]
+            recent = steady_runs[len(steady_runs) // 2 :]
+            def _fmt_avg(group: list[dict[str, Any]]) -> dict[str, Any]:
+                paces = [int(g["gap_pace_sec_per_km"]) for g in group if g.get("gap_pace_sec_per_km")]
+                hrs = [int(g["avg_hr"]) for g in group if g.get("avg_hr")]
+                efs = [float(g["efficiency_factor"]) for g in group if g.get("efficiency_factor")]
+                avg_p = round(sum(paces) / len(paces)) if paces else 0
+                m, s = divmod(avg_p, 60)
+                return {
+                    "avg_gap_pace": f"{m}:{s:02d}/km" if avg_p else "-",
+                    "avg_hr": round(sum(hrs) / len(hrs)) if hrs else None,
+                    "avg_ef": round(sum(efs) / len(efs), 3) if efs else None,
+                    "sample_runs": len(group),
+                }
+            pace_hr_comparison = {"early_period": _fmt_avg(early), "recent_period": _fmt_avg(recent)}
 
         return {
             "today": today.isoformat(),
@@ -386,7 +417,7 @@ class Database:
             "total_km_90d": round(sum(float(r.get("distance_km") or 0) for r in runs), 1),
             "ef_trend_90d": [
                 {"date": r["activity_date"], "ef": r["efficiency_factor"]}
-                for r in runs
-                if r.get("efficiency_factor")
+                for r in steady_runs
             ][-15:],
+            "easy_pace_hr_comparison": pace_hr_comparison,
         }

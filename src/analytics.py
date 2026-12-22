@@ -288,9 +288,11 @@ def analyze_run(
         gct_balance = round(float(gct_balance), 1)
 
     ef = None
-    if not is_interval_workout and gap_pace > 0 and avg_hr and avg_hr > 0:
-        gap_speed_m_per_min = 1000.0 / (gap_pace / 60.0)
-        ef = round(gap_speed_m_per_min / avg_hr, 3)
+    has_walking_recovery_avg = avg_cadence is not None and avg_cadence < 155 and not details
+    if not is_interval_workout and not has_walking_recovery_avg and session_cat in ("easy", "long_run"):
+        if gap_pace > 0 and avg_hr and avg_hr > 0:
+            gap_speed_m_per_min = 1000.0 / (gap_pace / 60.0)
+            ef = round(gap_speed_m_per_min / avg_hr, 3)
 
     # Cardiac drift is only valid for steady-state runs, NOT interval/repetition workouts
     drift = None if is_interval_workout else compute_cardiac_drift(details.get("splits") or {})
