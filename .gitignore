@@ -4,6 +4,7 @@
 .garth_test_session*
 *.pem
 *.key
+catatan_pribadi.txt
 
 # Databases
 *.db
