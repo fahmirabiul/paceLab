@@ -215,7 +215,11 @@ class Database:
     def upsert_wellness(self, user_id: int, wellness: dict[str, Any]) -> None:
         if not wellness.get("log_date"):
             return
-        row = {"user_id": user_id, **wellness}
+        allowed_cols = ("log_date", "sleep_minutes", "sleep_score", "rhr", "hrv_status")
+        row = {
+            "user_id": user_id,
+            **{k: wellness.get(k) for k in allowed_cols if k in wellness},
+        }
         self.client.table("wellness_logs").upsert(
             row, on_conflict="user_id,log_date"
         ).execute()
@@ -230,6 +234,22 @@ class Database:
             .execute()
         )
         return res.data[0] if res.data else None
+
+    def get_recent_wellness_logs(
+        self, user_id: int, days: int = 14, reference_date: Optional[date] = None
+    ) -> list[dict[str, Any]]:
+        ref = reference_date or date.today()
+        cutoff = (ref - timedelta(days=days)).isoformat()
+        res = (
+            self.client.table("wellness_logs")
+            .select("*")
+            .eq("user_id", user_id)
+            .gte("log_date", cutoff)
+            .lte("log_date", ref.isoformat())
+            .order("log_date", desc=False)
+            .execute()
+        )
+        return res.data or []
 
     def get_baseline_metrics(
         self,

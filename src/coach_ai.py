@@ -60,13 +60,18 @@ class CoachAI:
             knowledge_blocks.append(self.dicharry_bio)
 
         if use_quick_check:
+            strides_bullet = (
+                "\n\n• **Strides:** [1 kalimat evaluasi jumlah repetisi, durasi (target 15-20s), cadence, dan kecukupan jeda pemulihan]"
+                if analysis.strides_summary
+                else ""
+            )
             format_instruction = f"""Gunakan **Mode Quick Check** persis dengan struktur ini (beri 1 baris kosong antar-bullet):
 **{signal_emoji} {label} | {analysis.distance_km} km | Pace {format_pace(analysis.raw_pace_sec_per_km)} (GAP {format_pace(analysis.gap_pace_sec_per_km)}) | HR {analysis.avg_hr or '-'} bpm**
 Vonis: [1 kalimat kesimpulan singkat]
 
 • **Eksekusi:** [1-2 kalimat evaluasi kontrol zona/usaha & kontur rute]
 
-• **Tren:** [1-2 kalimat perbandingan efisiensi dengan baseline/riwayat]"""
+• **Tren:** [1-2 kalimat perbandingan efisiensi dengan baseline/riwayat]{strides_bullet}"""
         else:
             headline_extra = (
                 f" | Kerja: {analysis.work_summary['work_reps_count']}x @ {analysis.work_summary['work_avg_pace']}"
@@ -78,12 +83,12 @@ Vonis: [1 kalimat kesimpulan singkat]
 Vonis: [1 kalimat kesimpulan tajam]
 
 **Eksekusi & Tren:**
-• [Jika interval/repetition: evaluasi pace & cadence KHUSUS di lap kerja serta kecukupan recovery-nya (JANGAN salahkan cadence jalan kaki recovery). Jika steady: evaluasi pacing, zona & cardiac drift]
+• [Jika interval/repetition: evaluasi pace & cadence KHUSUS di lap kerja serta kecukupan recovery-nya (JANGAN salahkan cadence jalan kaki recovery). Jika steady atau Easy + Strides: evaluasi pacing Easy, zona & cardiac drift terisolasi]
 
-• [Biomekanika (Cadence kerja / GCT Balance) atau Perbandingan Tren]
+• [Biomekanika (Cadence / GCT Balance) atau evaluasi eksekusi Strides (jumlah rep, durasi, cadence, jeda) & perbandingan tren EF]
 
 **Celah & Koreksi:**
-• **Akar Masalah:** [Kausalitas celah/anomali berdasarkan data lari, tidur (`X jam Y menit`), HRV, RHR, atau timing S&C Lower/Full Body]
+• **Akar Masalah:** [Kausalitas celah/anomali berdasarkan data lari, celah Strides jika ada, tidur (`X jam Y menit`), HRV, RHR, atau timing S&C Lower/Full Body]
 
 • **Penyesuaian:** [1 instruksi taktis konkret untuk sesi berikutnya — atau catatan pengawasan jika status 🟢]"""
 
@@ -92,6 +97,7 @@ Vonis: [1 kalimat kesimpulan tajam]
             "session_category": analysis.session_category,
             "is_interval_workout": analysis.is_interval_workout,
             "work_laps_summary": analysis.work_summary,
+            "strides_summary": analysis.strides_summary,
             "date": analysis.activity_date,
             "distance_km": analysis.distance_km,
             "raw_pace": format_pace(analysis.raw_pace_sec_per_km),

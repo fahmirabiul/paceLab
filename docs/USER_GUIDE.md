@@ -74,7 +74,8 @@ Dokumen ini merangkum seluruh alur interaksi dan perintah (*slash commands*) yan
 
 ### `/settings` — Pengaturan Akun
 - **`🎯 Profil VDOT & Pace`**: Menampilkan nilai VDOT aktif, mapping target pace **per km (`min/km`)** untuk seluruh zona latihan Jack Daniels (**E**, **M**, **T**, **I**, **R**), serta zona Heart Rate aktif (prioritas diambil dari profil Garmin, dengan *fallback* kalkulasi *HR Max*).
-- Toggle **🌅 Morning Check (`ON`/`OFF`)**: Jika `ON`, bot otomatis mengecek durasi tidur & RHR setiap pagi (pukul `05:00`–`09:00` WIB hingga data tidur Garmin masuk).
+- **`🌅 Cek Readiness`** *(tersedia di menu `/start` & `/settings`)*: Menilai kesiapan latihan hari ini secara instan dari kombinasi durasi tidur (termasuk utang tidur 2 malam), RHR vs baseline 14 hari, HRV Status, jeda 48 jam S&C *Lower Body*, serta jadwal *Training Block* aktif untuk menghasilkan vonis menu hari ini.
+- Toggle **🌅 Morning Check (`ON`/`OFF`)**: Jika `ON`, bot otomatis mengirim laporan *Morning Readiness* setiap pagi (pukul `05:00`–`09:00` WIB hingga data tidur Garmin masuk).
 - **`🎯 Update VDOT`** & **`📥 Tarik Riwayat 90 Hari`**.
 - **`🔄 Re-connect Garmin`**: Memperbarui sesi/login Garmin jika token kedaluwarsa.
 

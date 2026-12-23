@@ -210,10 +210,11 @@ class GarminService:
         return "unknown", unique_ex
 
     def get_activity_details(self, activity_id: str | int) -> dict[str, Any]:
-        """Fetch splits, typed splits, and HR zones for a specific running activity."""
+        """Fetch splits, typed splits, HR zones, and time-series detail metrics for a run."""
         splits = {}
         typed_splits = {}
         hr_zones = []
+        activity_metrics = {}
         try:
             splits = self.client.get_activity_splits(activity_id)
         except Exception:
@@ -226,15 +227,27 @@ class GarminService:
             hr_zones = self.client.get_activity_hr_in_timezones(activity_id)
         except Exception:
             hr_zones = []
-        return {"splits": splits, "typed_splits": typed_splits, "hr_zones": hr_zones}
+        try:
+            activity_metrics = self.client.get_activity_details(activity_id, maxchart=2000) or {}
+        except Exception:
+            activity_metrics = {}
+        return {
+            "splits": splits,
+            "typed_splits": typed_splits,
+            "hr_zones": hr_zones,
+            "activity_metrics": activity_metrics,
+        }
 
     def get_daily_wellness(self, target_date: date) -> dict[str, Any]:
-        """Fetch actual sleep duration (minutes), sleep score, RHR, and HRV status."""
+        """Fetch sleep, RHR, HRV status, plus optional Body Battery & Garmin Training Readiness."""
         iso = target_date.isoformat()
         sleep_minutes = None
         sleep_score = None
         rhr = None
         hrv_status = None
+        body_battery = None
+        garmin_readiness_score = None
+        garmin_readiness_level = None
 
         try:
             sleep_data = self.client.get_sleep_data(iso)
@@ -251,8 +264,21 @@ class GarminService:
         try:
             stats = self.client.get_stats(iso)
             rhr = stats.get("restingHeartRate")
+            body_battery = (
+                stats.get("bodyBatteryAtWakeTime")
+                or stats.get("bodyBatteryHighestValue")
+                or stats.get("bodyBatteryMostRecentValue")
+            )
         except Exception:
             pass
+
+        if body_battery is None:
+            try:
+                bb_list = self.client.get_body_battery(iso, iso) or []
+                if bb_list and isinstance(bb_list[0], dict):
+                    body_battery = bb_list[0].get("charged") or bb_list[0].get("highestValue")
+            except Exception:
+                pass
 
         try:
             hrv_data = self.client.get_hrv_data(iso)
@@ -262,10 +288,21 @@ class GarminService:
         except Exception:
             pass
 
+        try:
+            tr = self.client.get_morning_training_readiness(iso)
+            if isinstance(tr, dict) and tr.get("score") is not None:
+                garmin_readiness_score = int(tr["score"])
+                garmin_readiness_level = tr.get("level")
+        except Exception:
+            pass
+
         return {
             "log_date": iso,
             "sleep_minutes": sleep_minutes,
             "sleep_score": sleep_score,
             "rhr": rhr,
             "hrv_status": hrv_status,
+            "body_battery": body_battery,
+            "garmin_readiness_score": garmin_readiness_score,
+            "garmin_readiness_level": garmin_readiness_level,
         }

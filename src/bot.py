@@ -12,7 +12,7 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
-from src.analytics import analyze_run
+from src.analytics import analyze_run, evaluate_morning_readiness
 from src.coach_ai import CoachAI
 from src.crypto import SecretCipher
 from src.db import Database
@@ -57,7 +57,7 @@ def _main_menu_markup() -> InlineKeyboardMarkup:
         [
             [
                 InlineKeyboardButton("🏃 Sync & Evaluasi Lari", callback_data="dash_sync"),
-                InlineKeyboardButton("🔗 Konek Garmin", callback_data="reconnect_garmin"),
+                InlineKeyboardButton("🌅 Cek Readiness", callback_data="dash_readiness"),
             ],
             [
                 InlineKeyboardButton("📊 Progres Mingguan (/meso)", callback_data="dash_meso"),
@@ -71,7 +71,10 @@ def _main_menu_markup() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🏋️ Catat S&C", callback_data="dash_log_sc"),
                 InlineKeyboardButton("🛌 Catat Rest/Sakit", callback_data="dash_rest"),
             ],
-            [InlineKeyboardButton("📖 Daftar Isi & Panduan Bot", callback_data="dash_help")],
+            [
+                InlineKeyboardButton("🔗 Konek Garmin", callback_data="reconnect_garmin"),
+                InlineKeyboardButton("📖 Daftar Isi & Panduan", callback_data="dash_help"),
+            ],
         ]
     )
 
@@ -1427,6 +1430,58 @@ class PaceLabBot:
                 return
             text, kb = self._build_settings_markup(user)
             await query.message.reply_text(text, reply_markup=kb)
+        elif action == "dash_readiness":
+            await self._trigger_manual_readiness(chat_id, query.message, context)
+
+    async def build_and_send_morning_readiness(
+        self,
+        user: dict[str, Any],
+        target_date: date,
+        context: ContextTypes.DEFAULT_TYPE,
+        loading_msg: Any = None,
+        require_sleep: bool = False,
+    ) -> bool:
+        """Compute multi-factor Morning Readiness and send 3-bullet actionable verdict."""
+        chat_id = user["chat_id"]
+        garmin = self._get_garmin_for_user(user)
+        wellness = await asyncio.to_thread(garmin.get_daily_wellness, target_date)
+        if require_sleep and not wellness.get("sleep_minutes"):
+            return False
+
+        self.db.upsert_wellness(chat_id, wellness)
+        history_14d = self.db.get_recent_wellness_logs(chat_id, days=14, reference_date=target_date)
+        baseline = self.db.get_baseline_metrics(chat_id, days=28, reference_date=target_date)
+        active_block = self.db.get_active_block(chat_id)
+        weekly_summary = self.db.get_weekly_summary(chat_id)
+
+        result = evaluate_morning_readiness(
+            wellness_today=wellness,
+            wellness_history_14d=history_14d,
+            baseline=baseline,
+            active_block=active_block,
+            weekly_summary=weekly_summary,
+            today=target_date,
+        )
+        await self._send_formatted(chat_id, result["text"], context, edit_message=loading_msg)
+        return True
+
+    async def _trigger_manual_readiness(
+        self, chat_id: int, reply_target: Any, context: ContextTypes.DEFAULT_TYPE
+    ) -> None:
+        user = self.db.get_user(chat_id)
+        if not user or not user.get("garmin_token_encrypted"):
+            await reply_target.reply_text("Akun Garmin belum terhubung. Jalankan /connect_garmin terlebih dahulu.")
+            return
+        loading = await reply_target.reply_text("⏳ Menganalisis kesiapan pagi (tidur, RHR, HRV & jeda beban)...")
+        today_wib = datetime.now(timezone(timedelta(hours=7))).date()
+        try:
+            await self.build_and_send_morning_readiness(user, today_wib, context, loading_msg=loading, require_sleep=False)
+        except GarminAuthError:
+            try:
+                await loading.delete()
+            except Exception:
+                pass
+            await self._send_reconnect_prompt(chat_id, context)
 
     # --- /settings ---
     def _build_settings_markup(self, user: dict[str, Any]) -> tuple[str, InlineKeyboardMarkup]:
@@ -1434,6 +1489,7 @@ class PaceLabBot:
         kb = InlineKeyboardMarkup(
             [
                 [InlineKeyboardButton("🎯 Profil VDOT & Pace", callback_data="settings_vdot_profile")],
+                [InlineKeyboardButton("🌅 Cek Readiness Sekarang", callback_data="settings_readiness")],
                 [InlineKeyboardButton(f"🌅 Morning Check: {mc_status}", callback_data="toggle_morning")],
                 [InlineKeyboardButton("✏️ Update VDOT", callback_data="settings_vdot")],
                 [InlineKeyboardButton("📥 Tarik Riwayat 90 Hari", callback_data="settings_backfill")],
@@ -1498,6 +1554,8 @@ class PaceLabBot:
                     pass
             profile_txt = format_vdot_profile_text(user)
             await self._send_formatted(chat_id, profile_txt, context)
+        elif query.data == "settings_readiness":
+            await self._trigger_manual_readiness(chat_id, query.message, context)
         elif query.data == "toggle_morning":
             new_val = not bool(user.get("morning_check_enabled"))
             self.db.upsert_user({"chat_id": chat_id, "morning_check_enabled": new_val})

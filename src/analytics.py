@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from datetime import date
+import statistics
 from typing import Any, Optional
+from src.formatting import format_minutes_hm
 
 DAYS_ID = {
     0: "senin",
@@ -35,6 +37,7 @@ class RunAnalysis:
     signal_status: str  # "green" | "yellow" | "red"
     is_interval_workout: bool = False
     work_summary: Optional[dict[str, Any]] = None
+    strides_summary: Optional[dict[str, Any]] = None
     anomalies: list[str] = field(default_factory=list)
     highlights: list[str] = field(default_factory=list)
     include_biomechanics: bool = False
@@ -154,6 +157,249 @@ def extract_work_laps_summary(details: dict[str, Any]) -> Optional[dict[str, Any
     }
 
 
+def _evaluate_stride_metrics(
+    bursts: list[dict[str, Any]],
+    rest_durations: list[float],
+    source: str,
+) -> dict[str, Any]:
+    """Summarize detected strides and check Jack Daniels execution gaps."""
+    count = len(bursts)
+    avg_dur = sum(b["duration_s"] for b in bursts) / count
+    max_dur = max(b["duration_s"] for b in bursts)
+    cads = [b["avg_cadence"] for b in bursts if b.get("avg_cadence")]
+    avg_cad = round(sum(cads) / len(cads)) if cads else None
+    speeds = [b["avg_speed_mps"] for b in bursts if b.get("avg_speed_mps")]
+    avg_pace_sec = int(round(1000.0 / (sum(speeds) / len(speeds)))) if speeds else 0
+    avg_rest = (sum(rest_durations) / len(rest_durations)) if rest_durations else None
+
+    issues: list[str] = []
+    if avg_dur > 25.0 or max_dur > 30.0:
+        issues.append(
+            f"Durasi strides terlalu panjang (rata-rata {avg_dur:.0f}s, maks {max_dur:.0f}s > target Daniels 15–20s)."
+        )
+    if avg_rest is not None and avg_rest < 35.0:
+        issues.append(
+            f"Jeda recovery antar-strides terlalu singkat ({avg_rest:.0f}s < 35s; target Daniels 45–60s penuh)."
+        )
+    if avg_cad is not None and avg_cad < 185:
+        issues.append(
+            f"Cadence saat strides masih {avg_cad} spm (< 185 spm, kurang eksplosif/ringan)."
+        )
+
+    return {
+        "count": count,
+        "avg_duration_s": round(avg_dur, 1),
+        "avg_cadence": avg_cad,
+        "avg_pace": format_pace(avg_pace_sec) if avg_pace_sec else "-",
+        "avg_rest_s": round(avg_rest, 1) if avg_rest is not None else None,
+        "source": source,
+        "issues": issues,
+    }
+
+
+def _extract_time_series_samples(activity_metrics: dict[str, Any]) -> list[dict[str, float]]:
+    """Parse Garmin get_activity_details metricDescriptors + activityDetailMetrics into sorted samples."""
+    descriptors = activity_metrics.get("metricDescriptors") or []
+    rows = activity_metrics.get("activityDetailMetrics") or []
+    if not descriptors or not rows:
+        return []
+
+    idx_map: dict[str, int] = {}
+    for d in descriptors:
+        key = d.get("key")
+        idx = d.get("metricsIndex")
+        if key is not None and idx is not None:
+            idx_map[str(key)] = int(idx)
+
+    time_idx = idx_map.get("sumElapsedDuration", idx_map.get("directTimestamp"))
+    speed_idx = idx_map.get("directSpeed")
+    cad_idx = idx_map.get("directDoubleCadence", idx_map.get("directRunCadence"))
+    hr_idx = idx_map.get("directHeartRate")
+    if time_idx is None or speed_idx is None:
+        return []
+
+    raw_samples: list[dict[str, float]] = []
+    t0: Optional[float] = None
+    for row in rows:
+        vals = row.get("metrics") or []
+        if time_idx >= len(vals) or speed_idx >= len(vals):
+            continue
+        t_val = vals[time_idx]
+        s_val = vals[speed_idx]
+        if t_val is None or s_val is None:
+            continue
+        t_num = float(t_val)
+        if "directTimestamp" in idx_map and time_idx == idx_map["directTimestamp"] and t_num > 1e10:
+            t_num /= 1000.0
+        if t0 is None:
+            t0 = t_num
+        t_sec = t_num - t0 if t_num >= t0 and t0 > 1e6 else t_num
+
+        cad_val = float(vals[cad_idx]) if (cad_idx is not None and cad_idx < len(vals) and vals[cad_idx] is not None) else None
+        hr_val = float(vals[hr_idx]) if (hr_idx is not None and hr_idx < len(vals) and vals[hr_idx] is not None) else None
+        raw_samples.append({
+            "t": t_sec,
+            "speed": float(s_val),
+            "cadence": cad_val if cad_val is not None else -1.0,
+            "hr": hr_val if hr_val is not None else -1.0,
+        })
+
+    if not raw_samples:
+        return []
+
+    # Normalize single-leg Garmin cadence (e.g. 88 spm -> 176 spm)
+    valid_cads = [s["cadence"] for s in raw_samples if s["cadence"] > 0]
+    if valid_cads and statistics.median(valid_cads) < 120.0:
+        for s in raw_samples:
+            if s["cadence"] > 0:
+                s["cadence"] *= 2.0
+
+    raw_samples.sort(key=lambda x: x["t"])
+    return raw_samples
+
+
+def detect_easy_strides(
+    activity: dict[str, Any],
+    details: dict[str, Any],
+) -> tuple[Optional[dict[str, Any]], Optional[float], Optional[float]]:
+    """
+    Detect Jack Daniels Strides (>=3 patterned surges: 10-35s, +12 spm or >=185 spm,
+    +20% speed over Easy baseline, with recovery gaps) inside an Easy Run.
+
+    Returns: (strides_summary, steady_only_ef, steady_only_drift_pct)
+    """
+    act_name = (activity.get("activityName") or "").lower()
+    if any(k in act_name for k in ("interval", "threshold", "tempo", "rep", "r-pace", "track", "race")):
+        return None, None, None
+
+    # 1. Try time-series detection first (works without pressing Lap button)
+    samples = _extract_time_series_samples(details.get("activity_metrics") or {})
+    if len(samples) >= 20:
+        running_samples = [s for s in samples if s["speed"] >= 1.2 and (s["cadence"] < 0 or s["cadence"] >= 135.0)]
+        if len(running_samples) >= 20:
+            easy_speed = statistics.median([s["speed"] for s in running_samples])
+            cad_list = [s["cadence"] for s in running_samples if s["cadence"] >= 135.0]
+            easy_cad = statistics.median(cad_list) if cad_list else 170.0
+
+            speed_thresh = easy_speed * 1.20
+            cad_thresh = max(185.0, easy_cad + 12.0)
+
+            def _is_surge(s: dict[str, float]) -> bool:
+                if s["speed"] < speed_thresh:
+                    return False
+                if s["cadence"] > 0:
+                    return s["cadence"] >= cad_thresh
+                return True
+
+            # Group contiguous surge samples (allow <=4s micro-dip inside a burst)
+            raw_bursts: list[list[dict[str, float]]] = []
+            current: list[dict[str, float]] = []
+            for s in samples:
+                if _is_surge(s):
+                    if current and (s["t"] - current[-1]["t"]) <= 4.5:
+                        current.append(s)
+                    else:
+                        if current:
+                            raw_bursts.append(current)
+                        current = [s]
+                elif current and (s["t"] - current[-1]["t"]) > 4.5:
+                    raw_bursts.append(current)
+                    current = []
+            if current:
+                raw_bursts.append(current)
+
+            valid_bursts: list[dict[str, Any]] = []
+            for b in raw_bursts:
+                dur = b[-1]["t"] - b[0]["t"]
+                if dur == 0 and len(b) >= 2:
+                    dur = len(b) * 2.0
+                # Estimate sample step padding for start/end
+                if 10.0 <= dur <= 35.0:
+                    cads = [x["cadence"] for x in b if x["cadence"] > 0]
+                    valid_bursts.append({
+                        "start_t": b[0]["t"],
+                        "end_t": b[-1]["t"],
+                        "duration_s": dur,
+                        "avg_speed_mps": sum(x["speed"] for x in b) / len(b),
+                        "avg_cadence": (sum(cads) / len(cads)) if cads else None,
+                    })
+
+            # Must have >=3 surges with recovery gaps >=20s between them
+            if len(valid_bursts) >= 3:
+                patterned: list[dict[str, Any]] = [valid_bursts[0]]
+                rest_gaps: list[float] = []
+                for nxt in valid_bursts[1:]:
+                    gap = nxt["start_t"] - patterned[-1]["end_t"]
+                    if gap >= 20.0:
+                        rest_gaps.append(gap)
+                        patterned.append(nxt)
+
+                if len(patterned) >= 3:
+                    # Isolate steady running samples outside stride + recovery windows
+                    stride_windows = [(b["start_t"] - 4.0, b["end_t"] + 65.0) for b in patterned]
+                    steady = [
+                        s
+                        for s in running_samples
+                        if not any(w0 <= s["t"] <= w1 for (w0, w1) in stride_windows)
+                    ]
+                    steady_ef = None
+                    steady_drift = None
+                    hr_steady = [s for s in steady if s["hr"] > 0]
+                    if len(hr_steady) >= 10:
+                        avg_spd_m_min = (sum(s["speed"] for s in hr_steady) / len(hr_steady)) * 60.0
+                        avg_hr_st = sum(s["hr"] for s in hr_steady) / len(hr_steady)
+                        if avg_hr_st > 0:
+                            steady_ef = round(avg_spd_m_min / avg_hr_st, 3)
+                        mid = len(hr_steady) // 2
+                        h1, h2 = hr_steady[:mid], hr_steady[mid:]
+                        ef1 = ((sum(x["speed"] for x in h1) / len(h1)) * 60.0) / (sum(x["hr"] for x in h1) / len(h1))
+                        ef2 = ((sum(x["speed"] for x in h2) / len(h2)) * 60.0) / (sum(x["hr"] for x in h2) / len(h2))
+                        if ef1 > 0:
+                            steady_drift = round(((ef1 - ef2) / ef1) * 100.0, 2)
+
+                    return _evaluate_stride_metrics(patterned, rest_gaps, "time_series"), steady_ef, steady_drift
+
+    # 2. Fallback: manual/typed laps where majority of distance is Easy (>=2 km) + >=3 short stride laps (<=35s)
+    typed_raw = details.get("typed_splits") or {}
+    laps = typed_raw.get("splits") or typed_raw.get("lapDTOs") or (details.get("splits") or {}).get("lapDTOs") or []
+    if len(laps) >= 5:
+        short_work: list[dict[str, Any]] = []
+        rec_rests: list[float] = []
+        steady_laps: list[dict[str, Any]] = []
+        for idx, lap in enumerate(laps):
+            dur = float(lap.get("duration") or 0)
+            dist = float(lap.get("distance") or 0)
+            cad = float(lap.get("averageRunCadence") or 0)
+            l_type = (lap.get("type") or lap.get("intensityType") or "").upper()
+            if 10.0 <= dur <= 35.0 and dist <= 180.0 and (cad == 0 or cad >= 175.0) and l_type not in ("RECOVERY", "REST"):
+                short_work.append({
+                    "duration_s": dur,
+                    "avg_speed_mps": (dist / dur) if dur > 0 else 0.0,
+                    "avg_cadence": cad if cad > 0 else None,
+                })
+                if idx + 1 < len(laps):
+                    nxt = laps[idx + 1]
+                    nxt_type = (nxt.get("type") or nxt.get("intensityType") or "").upper()
+                    nxt_cad = float(nxt.get("averageRunCadence") or 180)
+                    if nxt_type in ("RECOVERY", "REST") or nxt_cad < 145:
+                        rec_rests.append(float(nxt.get("duration") or 0))
+            elif (cad == 0 or cad >= 135.0) and l_type not in ("RECOVERY", "REST") and dist >= 300.0:
+                steady_laps.append(lap)
+
+        steady_dist = sum(float(l.get("distance") or 0) for l in steady_laps)
+        if len(short_work) >= 3 and steady_dist >= 2000.0:
+            steady_drift = compute_cardiac_drift({"lapDTOs": steady_laps}) if len(steady_laps) >= 2 else None
+            tot_d = sum(float(l.get("distance") or 0) for l in steady_laps)
+            tot_t = sum(float(l.get("duration") or 0) for l in steady_laps)
+            w_hr = sum(float(l.get("averageHR") or 0) * float(l.get("duration") or 0) for l in steady_laps if l.get("averageHR"))
+            steady_ef = None
+            if tot_t > 0 and w_hr > 0:
+                steady_ef = round(((tot_d / tot_t) * 60.0) / (w_hr / tot_t), 3)
+            return _evaluate_stride_metrics(short_work, rec_rests, "manual_laps"), steady_ef, steady_drift
+
+    return None, None, None
+
+
 def compute_cardiac_drift(splits: dict[str, Any]) -> Optional[float]:
     """Compare first-half vs second-half Efficiency (speed / HR) for steady runs."""
     laps = splits.get("lapDTOs") or []
@@ -265,11 +511,16 @@ def analyze_run(
     active_block: Optional[dict[str, Any]] = None,
 ) -> RunAnalysis:
     """Run deterministic pre-computation and anomaly detection on a Garmin run."""
-    work_summary = extract_work_laps_summary(details)
+    strides_summary, steady_ef, steady_drift = detect_easy_strides(activity, details)
+    work_summary = None if strides_summary else extract_work_laps_summary(details)
     is_interval_workout = work_summary is not None
-    session_cat, session_label = detect_session_category(
-        activity, details, work_summary=work_summary, active_block=active_block
-    )
+    if strides_summary:
+        session_cat = "easy"
+        session_label = f"Easy Run + {strides_summary['count']}x Strides"
+    else:
+        session_cat, session_label = detect_session_category(
+            activity, details, work_summary=work_summary, active_block=active_block
+        )
 
     distance_m = float(activity.get("distance") or 0.0)
     distance_km = round(distance_m / 1000.0, 2)
@@ -297,19 +548,35 @@ def analyze_run(
 
     ef = None
     has_walking_recovery_avg = avg_cadence is not None and avg_cadence < 155 and not details
-    if not is_interval_workout and not has_walking_recovery_avg and session_cat in ("easy", "long_run"):
+    if strides_summary and steady_ef is not None:
+        ef = steady_ef
+    elif not is_interval_workout and not has_walking_recovery_avg and session_cat in ("easy", "long_run"):
         if gap_pace > 0 and avg_hr and avg_hr > 0:
             gap_speed_m_per_min = 1000.0 / (gap_pace / 60.0)
             ef = round(gap_speed_m_per_min / avg_hr, 3)
 
     # Cardiac drift is only valid for steady-state runs, NOT interval/repetition workouts
-    drift = None if is_interval_workout else compute_cardiac_drift(details.get("splits") or {})
+    if strides_summary and steady_drift is not None:
+        drift = steady_drift
+    else:
+        drift = None if is_interval_workout else compute_cardiac_drift(details.get("splits") or {})
     zone2_pct = compute_zone2_pct(details.get("hr_zones") or [], duration_s)
 
     anomalies: list[str] = []
     highlights: list[str] = []
     include_biomechanics = False
     severity = 0  # 0=green, 1=yellow, 2=red
+
+    if strides_summary:
+        rest_str = f", jeda ~{strides_summary['avg_rest_s']:.0f}s" if strides_summary.get("avg_rest_s") else ""
+        cad_str = f", cadence {strides_summary['avg_cadence']} spm" if strides_summary.get("avg_cadence") else ""
+        highlights.append(
+            f"Terdeteksi {strides_summary['count']}x Strides (rata-rata {strides_summary['avg_duration_s']:.0f}s @ {strides_summary['avg_pace']}{cad_str}{rest_str}; diisolasi dari EF & Cardiac Drift)."
+        )
+        for s_issue in strides_summary.get("issues") or []:
+            severity = max(severity, 1)
+            include_biomechanics = True
+            anomalies.append(s_issue)
 
     if is_interval_workout and work_summary:
         highlights.append(
@@ -422,7 +689,153 @@ def analyze_run(
         signal_status=signal,
         is_interval_workout=is_interval_workout,
         work_summary=work_summary,
+        strides_summary=strides_summary,
         anomalies=anomalies,
         highlights=highlights,
         include_biomechanics=include_biomechanics,
     )
+
+
+def evaluate_morning_readiness(
+    wellness_today: dict[str, Any],
+    wellness_history_14d: Optional[list[dict[str, Any]]] = None,
+    baseline: Optional[dict[str, Any]] = None,
+    active_block: Optional[dict[str, Any]] = None,
+    weekly_summary: Optional[dict[str, Any]] = None,
+    today: Optional[date] = None,
+) -> dict[str, Any]:
+    """
+    Multi-factor Morning Readiness assessment compatible with all Garmin watches.
+
+    Combines sleep duration (including 2-night consecutive <7h debt), 14d RHR delta,
+    HRV status, optional Body Battery / Garmin Readiness, 48h Lower-Body S&C / >150m
+    Long Run spacing, and active Training Block schedule/remaining quota.
+    """
+    ref_today = today or date.today()
+    today_iso = ref_today.isoformat()
+    history = [w for w in (wellness_history_14d or []) if str(w.get("log_date") or "") < today_iso]
+
+    sleep_min = wellness_today.get("sleep_minutes")
+    sleep_score = wellness_today.get("sleep_score")
+    rhr = wellness_today.get("rhr")
+    hrv_status = (wellness_today.get("hrv_status") or "").upper() or None
+    body_battery = wellness_today.get("body_battery")
+    garmin_tr = wellness_today.get("garmin_readiness_score")
+
+    rhr_vals = [int(w["rhr"]) for w in history if w.get("rhr")]
+    rhr_base = round(sum(rhr_vals) / len(rhr_vals), 1) if rhr_vals else (baseline or {}).get("avg_rhr")
+
+    severity = 0  # 0=green, 1=yellow, 2=red
+    signals: list[str] = []
+
+    if sleep_min is not None:
+        prev_sleep = history[-1].get("sleep_minutes") if history else None
+        consecutive_low = prev_sleep is not None and int(prev_sleep) < 420
+        if sleep_min < 360:
+            severity = max(severity, 2)
+            signals.append(f"Tidur kritis {format_minutes_hm(sleep_min)} (<6 jam)")
+        elif sleep_min < 420 and consecutive_low:
+            severity = max(severity, 2)
+            signals.append(f"Utang tidur 2+ malam beruntun ({format_minutes_hm(sleep_min)})")
+        elif sleep_min < 420:
+            severity = max(severity, 1)
+            signals.append(f"Tidur {format_minutes_hm(sleep_min)} (<7 jam)")
+        else:
+            signals.append(f"Tidur optimal {format_minutes_hm(sleep_min)}")
+
+    if rhr is not None:
+        if rhr_base:
+            delta = rhr - rhr_base
+            if delta >= 8:
+                severity = max(severity, 2)
+                signals.append(f"RHR {rhr} bpm (+{delta:.0f} vs baseline {rhr_base:.0f})")
+            elif delta >= 5:
+                severity = max(severity, 1)
+                signals.append(f"RHR {rhr} bpm (+{delta:.0f} vs baseline {rhr_base:.0f})")
+            else:
+                signals.append(f"RHR stabil {rhr} bpm (baseline {rhr_base:.0f})")
+        else:
+            signals.append(f"RHR {rhr} bpm")
+
+    if hrv_status:
+        if hrv_status in ("LOW", "UNBALANCED", "POOR"):
+            severity = max(severity, 2 if severity >= 1 else 1)
+        signals.append(f"HRV {hrv_status}")
+
+    extras: list[str] = []
+    if sleep_score is not None:
+        extras.append(f"Sleep Score {sleep_score}")
+    if body_battery is not None:
+        extras.append(f"Body Battery {body_battery}")
+    if garmin_tr is not None:
+        extras.append(f"Garmin Readiness {garmin_tr}")
+
+    # 48h Lower-Body S&C & >150m Long Run spacing check
+    b = baseline or {}
+    lower_sc_h = b.get("last_lower_sc_hours_ago")
+    lr_h = b.get("last_long_run_hours_ago")
+    lr_dur = b.get("last_long_run_duration_min") or 0
+
+    load_notes: list[str] = []
+    quality_blocked_by_sc = False
+    if lower_sc_h is not None and lower_sc_h < 48.0:
+        quality_blocked_by_sc = True
+        load_notes.append(f"Jeda S&C Lower Body baru {lower_sc_h:.0f} jam (<48 jam — tunda Quality/VO2max)")
+    if lr_h is not None and lr_h < 48.0 and lr_dur > 150:
+        load_notes.append(f"Pasca Long Run >150 menit ({lr_h:.0f} jam lalu — hindari S&C berat)")
+    if not load_notes:
+        load_notes.append("Jeda beban S&C Lower Body ≥48 jam aman")
+
+    # Inspect today's Training Block schedule / remaining quota
+    day_name = DAYS_ID[ref_today.weekday()]
+    today_menu_hint = None
+    has_quality_remaining = False
+    if active_block:
+        sessions = active_block.get("sessions_json") or []
+        realized = (weekly_summary or {}).get("realized_counts") or {}
+        for s in sessions:
+            if not isinstance(s, dict):
+                continue
+            s_day = (s.get("day") or "").strip().lower()
+            cat = s.get("category") or ""
+            lbl = s.get("label") or cat
+            if s_day == day_name:
+                today_menu_hint = f"{lbl} ({cat})"
+                break
+            if cat in ("quality", "long_run"):
+                done_cnt = int(realized.get(cat, 0))
+                if done_cnt < int(s.get("count") or 1):
+                    has_quality_remaining = True
+
+    signal = {0: "green", 1: "yellow", 2: "red"}[severity]
+    emoji = {"green": "🟢", "yellow": "🟡", "red": "🔴"}[signal]
+
+    if signal == "red":
+        verdict = "Prioritaskan Rest Day atau Easy sangat ringan ≤30 menit; tunda Quality dan Long Run."
+    elif signal == "yellow":
+        if today_menu_hint and ("quality" in today_menu_hint or "long_run" in today_menu_hint):
+            verdict = f"Jadwal hari ini ({today_menu_hint}) sebaiknya ditukar ke Easy Run Zone 2 atau istirahat."
+        elif quality_blocked_by_sc:
+            verdict = "Jalankan Easy Run ringan saja; tunda sesi Quality hingga jeda S&C melewati 48 jam."
+        else:
+            verdict = "Aman untuk Easy Run Zone 2 santai; tunda sesi Quality/intensitas tinggi hingga pulih."
+    else:
+        if quality_blocked_by_sc:
+            verdict = "Pemulihan tidur baik, namun jeda S&C Lower Body <48 jam—eksekusi Easy Run hari ini dan simpan Quality untuk besok."
+        elif today_menu_hint:
+            verdict = f"Siap eksekusi menu terjadwal hari ini: {today_menu_hint}."
+        elif has_quality_remaining:
+            verdict = "Kondisi prima—aman mengeksekusi sesi Quality atau Long Run sesuai kuota blok."
+        else:
+            verdict = "Kondisi prima untuk menjalankan menu lari atau S&C hari ini."
+
+    bullet_1 = "• **Sinyal & Tren:** " + ", ".join(signals) + (f" ({' | '.join(extras)})" if extras else "") + "."
+    bullet_2 = "• **Status Jeda Beban:** " + "; ".join(load_notes) + "."
+    bullet_3 = f"• **Vonis Menu Hari Ini:** {verdict}"
+
+    text = f"{emoji} **Morning Readiness ({today_iso})**\n\n{bullet_1}\n\n{bullet_2}\n\n{bullet_3}"
+    return {
+        "signal": signal,
+        "text": text,
+        "rhr_baseline": rhr_base,
+    }

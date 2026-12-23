@@ -1,4 +1,4 @@
-from datetime import date, time, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 import logging
 from telegram.ext import (
     Application,
@@ -56,29 +56,28 @@ async def job_auto_post_run(context) -> None:
 
 async def job_morning_check(context) -> None:
     bot_ctrl: PaceLabBot = context.application.bot_data["ctrl"]
-    today_iso = date.today().isoformat()
+    today_wib = datetime.now(WIB).date()
+    today_iso = today_wib.isoformat()
+    sent_tracker: set[tuple[int, str]] = context.application.bot_data.setdefault(
+        "morning_readiness_sent", set()
+    )
+    # Prune previous dates
+    sent_tracker.intersection_update({k for k in sent_tracker if k[1] == today_iso})
+
     for user in bot_ctrl.db.get_active_garmin_users():
         if not user.get("morning_check_enabled"):
             continue
         chat_id = user["chat_id"]
-        existing = bot_ctrl.db.get_wellness_for_date(chat_id, today_iso)
-        if existing and existing.get("sleep_minutes"):
+        if (chat_id, today_iso) in sent_tracker:
             continue
         try:
-            garmin = bot_ctrl._get_garmin_for_user(user)
-            wellness = garmin.get_daily_wellness(date.today())
-            if wellness.get("sleep_minutes"):
-                bot_ctrl.db.upsert_wellness(chat_id, wellness)
-                mins = wellness["sleep_minutes"]
-                flag = "🟢" if mins >= 420 else ("🟡" if mins >= 360 else "🔴")
-                await context.bot.send_message(
-                    chat_id=chat_id,
-                    text=(
-                        f"{flag} Morning Readiness ({today_iso})\n"
-                        f"• Tidur: {mins // 60}j {mins % 60}m (Score {wellness.get('sleep_score') or '-'})\n"
-                        f"• RHR: {wellness.get('rhr') or '-'} bpm"
-                    ),
-                )
+            sent = await bot_ctrl.build_and_send_morning_readiness(
+                user, today_wib, context, require_sleep=True
+            )
+            if sent:
+                sent_tracker.add((chat_id, today_iso))
+        except GarminAuthError:
+            logger.warning("Morning check Garmin token expired chat_id=%s", chat_id)
         except Exception as exc:
             logger.warning("Morning check error chat_id=%s: %s", chat_id, exc)
 
@@ -198,7 +197,7 @@ def main() -> None:
     app.add_handler(CommandHandler("help", ctrl.help_cmd))
     app.add_handler(CallbackQueryHandler(ctrl.dashboard_callback, pattern="^dash_"))
     app.add_handler(CallbackQueryHandler(ctrl.quick_log_callback, pattern="^(quick_(sc|rest)_|sc_confirm_)"))
-    app.add_handler(CallbackQueryHandler(ctrl.settings_callback, pattern="^(toggle_morning|settings_backfill|settings_vdot_profile)$"))
+    app.add_handler(CallbackQueryHandler(ctrl.settings_callback, pattern="^(toggle_morning|settings_backfill|settings_vdot_profile|settings_readiness)$"))
     app.add_handler(CallbackQueryHandler(ctrl.reeval_callback, pattern="^reeval_"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ctrl.unknown_text_handler))
 

@@ -46,9 +46,10 @@ Python menghitung metrik berikut dan menentukan status sinyal (`🟢` / `🟡` /
 3. **Kepatuhan Zona & *Downhill Exception*:**
    - Pada *Easy Run*, kebocoran >20% durasi ke Zone 3/4 -> `🟡`/`🔴`.
    - *Pengecualian Turunan:* Raw pace cepat di akhir sesi karena turunan curam **tetapi** GAP & HR tetap di Zone 2 dengan cadence tinggi -> tetap `🟢`.
-4. **Anomali Biomekanika (*Trigger Modul Jay Dicharry*):**
+4. **Anomali Biomekanika & Deteksi `Easy + Strides`:**
    - *GCT Balance* selisih `> 1.5%` -> `🟡`/`🔴`.
    - *Cadence* turun signifikan di 20% akhir sesi (setelah memfilter lap jalan kaki).
+   - **Deteksi `Easy Run + Strides` (*Time-Series* + Fallback Lap Manual):** Memindai data *time-series* `get_activity_details` ($\ge 3$ lonjakan berpola berdurasi `10–35s`, cadence naik $\ge +12\text{ spm}$ atau $\ge 185\text{ spm}$, kecepatan naik $\ge 20\%$ dari *baseline* Easy, dan jeda pemulihan). Segmen Strides & jedanya **diisolasi** dari kalkulasi EF & Cardiac Drift, kategori sesi tetap `easy`, dan celah Strides (durasi $>25\text{--}30\text{s}$ atau jeda $<35\text{s}$) dievaluasi tersendiri.
 5. **Recovery & Utang Tidur:**
    - Tidur aktual `< 7 jam` (1 malam = `🟡`; `< 6 jam` atau 2+ malam beruntun = `🔴`).
    - *RHR* naik `≥ +5 bpm` di atas baseline 14 hari -> `🟡`/`🔴`.
